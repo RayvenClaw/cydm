@@ -1,6 +1,22 @@
 # Plugins
 
-Ping and Home Assistant are preinstalled. Upload the others from [plugins/](../plugins), or `plugins.zip` of a release, in the web GUI, then fill in their settings.
+Ping and Home Assistant are preinstalled. Upload the others from [plugins/](../plugins), or `plugins.zip` of a release, in the web GUI, then fill in their settings. With a [hub](Hub.md), all of them are in its library.
+
+| <img src="images/display-home-assistant.png" width="240" alt="Home Assistant on the display"> | <img src="images/display-weather.png" width="240" alt="Weather on the display"> | <img src="images/display-clock.png" width="240" alt="Clock on the display"> |
+|:---:|:---:|:---:|
+| Home Assistant | Weather | Clock |
+| <img src="images/display-air-quality.png" width="240" alt="Air quality on the display"> | <img src="images/display-pihole.png" width="240" alt="Pi-hole on the display"> | <img src="images/display-services.png" width="240" alt="Services on the display"> |
+| Air quality | Pi-hole | Services |
+| <img src="images/display-server-stats.png" width="240" alt="Server stats on the display"> | <img src="images/display-github.png" width="240" alt="GitHub on the display"> | <img src="images/display-sonarr.png" width="240" alt="Sonarr on the display"> |
+| Server stats | GitHub | Sonarr |
+| <img src="images/display-ping.png" width="240" alt="Ping on the display"> | <img src="images/display-2048.png" width="240" alt="2048 on the display"> | <img src="images/display-proxmox-ve.png" width="240" alt="Proxmox VE on a larger display"> |
+| Ping | 2048 | Proxmox VE, on a 3.5" display |
+
+"Settings" next to a plugin in the web GUI:
+
+![Settings of the Home Assistant plugin](images/web-gui-settings.png)
+
+## What they need
 
 | File | Needs |
 |---|---|

@@ -16,6 +16,16 @@ Or build it yourself: `pio run -t upload`.
 3. Choose a Wi-Fi network and type the password on the display.
 4. Open the address shown on the display. User `admin`; the password is under Settings on the display.
 
+| <img src="images/display-wifi.png" width="240" alt="List of Wi-Fi networks on the display"> | <img src="images/display-wifi-password.png" width="240" alt="Keyboard for the Wi-Fi password"> | <img src="images/display-settings.png" width="270" alt="Settings with the address and password of the web GUI"> |
+|:---:|:---:|:---:|
+| Choose the network | Type its password | Address and password of the web GUI |
+
+## The web GUI
+
+Shows the screen of the display, which you can tap with the mouse, its log and its plugins. Hub address, display settings and updates are further down.
+
+![Web GUI: screen and log on the left, plugins on the right](images/web-gui.png)
+
 ## Updating
 
 Upload `firmware.bin` of a release under "Update CYD-M" in the web GUI (20 s to over a minute, depending on Wi-Fi), or to the [hub](Hub.md).
