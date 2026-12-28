@@ -1,5 +1,3 @@
-# Boards
-
 `src/board.cpp` finds the board by its touch chip, `src/display.cpp` drives it.
 
 | Touch | Backlight | Boards | Tested |

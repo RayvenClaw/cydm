@@ -1,5 +1,3 @@
-# SD card
-
 With a micro SD card in the slot, plugins and their settings are kept in `/plugins` on it (`<id>.lua`, `<id>.json`), without one in the display. The card can be inserted or removed at any time.
 
 - **A card without a FAT file system is erased and formatted without asking.** That includes exFAT, which cards over 32 GB are sold with.
