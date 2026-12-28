@@ -9,7 +9,7 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --lo
 COPY src src
 # The version of a release, see .github/workflows/container.yaml. Without it, the one in Cargo.toml.
 ARG VERSION=
-RUN touch src/main.rs && CYDM_HUB_VERSION="$VERSION" cargo build --release --locked && mkdir /empty
+RUN touch src/main.rs && CYDM_HUB_VERSION="$VERSION" cargo build --release --locked && mkdir -p /empty/plugins
 
 RUN mkdir /doc && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /doc/rust.html
 COPY LICENSE THIRD-PARTY.txt /doc/

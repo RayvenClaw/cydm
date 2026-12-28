@@ -815,6 +815,7 @@ pub fn plugin(app: &App, id: &str, q: &Query) -> Html<String> {
                 }
                 section {
                     h2 { "Source" }
+                    @if data.bundled.contains(id) { p.muted { "Comes with the hub, which restores it at every start and keeps your version as a .moved file. To go on using changes, save them as a new plugin with another ID." } }
                     form method="post" action="/plugins/save" {
                         input type="hidden" name="id" value=(id);
                         textarea.source name="source" rows="34" spellcheck="false" aria-label="Source" { "\n" (p.source) }

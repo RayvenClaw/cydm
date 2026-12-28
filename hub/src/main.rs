@@ -40,6 +40,7 @@ pub struct App {
 impl App {
     pub fn new(dir: PathBuf, password: String) -> io::Result<Arc<App>> {
         std::fs::create_dir_all(dir.join("firmware"))?;
+        std::fs::create_dir_all(dir.join("plugins"))?;
         let data = Mutex::new(Data::load(&dir)?);
         Ok(Arc::new(App {
             dir,
@@ -107,14 +108,11 @@ async fn main() -> io::Result<()> {
     let dir = PathBuf::from(std::env::var("HUB_DATA").unwrap_or("/data".into()));
     std::fs::create_dir_all(&dir)?;
     let app = App::new(dir.clone(), password(&dir)?)?;
-    let mut plugins = store::plugin_files(Path::new("/plugins"))?;
-    // The user's own folder, see docker-compose.yaml. One with the name of a bundled plugin replaces it.
-    // A mistake in there must not keep the hub from starting.
-    match store::plugin_files(Path::new("/plugins/custom")) {
-        Ok(own) => plugins.extend(own),
-        Err(e) => println!("Cannot read /plugins/custom: {e}"),
+    let bundled = store::plugin_files(Path::new("/plugins"))?;
+    // Without a writable folder the library still works, it just cannot be changed.
+    if let Err(e) = app.change(|d| d.sync_plugins(bundled, &dir)).map_err(io::Error::other)? {
+        println!("Cannot use {}: {e}. It has to be writable by uid 10001: sudo chown 10001 FOLDER", dir.join("plugins").display());
     }
-    app.change(|d| plugins.into_iter().for_each(|(id, source)| d.bundle(&id, source))).map_err(io::Error::other)?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!("CYD-M Hub {VERSION} on port {port}");
     // As PID 1 in a container nothing handles SIGTERM for us. Everything is on disk already, so just stop.

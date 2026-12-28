@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Runs the published image of the hub (linux/amd64). hub/compose.yaml builds it from the source code instead.
 #   cp .env.example .env     # everything in it is optional
-#   mkdir -p my-plugins      # for your own .lua files
+#   mkdir -p my-plugins && sudo chown 10001 my-plugins    # the hub keeps all plugins in there
 #   docker compose up -d     # http://localhost:8080
 #   docker compose logs hub  # the password made up on the first start
 name: cydm
@@ -18,10 +18,10 @@ services:
       # Without one, a password is made up and written to the log and /data/password.
       HUB_PASSWORD: ${HUB_PASSWORD:-}
     volumes:
-      # Configuration: displays, plugin library and settings, schedules, firmware, password.
+      # Configuration: displays, plugin settings, schedules, firmware, password.
       - ${HUB_CONFIG_DIR:-config}:/data
-      # Your own plugins, added to the library at every start.
-      - ${HUB_PLUGINS_DIR:-./my-plugins}:/plugins/custom:ro
+      # All plugins as .lua files: the bundled ones, yours, and those copied from displays.
+      - ${HUB_PLUGINS_DIR:-./my-plugins}:/data/plugins
     # It needs no rights, and writes to /data only.
     read_only: true
     cap_drop: [ALL]
