@@ -24,7 +24,7 @@ cd hub && cargo fmt --check && cargo test --locked
 
 ## Dependencies
 
-After changing one: `pio run`, then `python3 licenses/generate.py`. It stops at a license that is not known to fit the GPL; the `firmware` workflow fails if its result is not committed.
+After changing one: `pio run`, then `python3 licenses/generate.py`. It stops at a license that is not known to fit the GPL; the `firmware` workflow fails if its result is not committed, and the `container` workflow if the list of the hub is outdated. For the crates of the hub alone, `python3 licenses/generate.py hub` is enough and needs only cargo.
 
 ## Release
 
