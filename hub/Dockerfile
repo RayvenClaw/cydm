@@ -7,7 +7,9 @@ COPY Cargo.toml Cargo.lock ./
 # Dependencies in their own layer: they rarely change and take most of the time.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -r src
 COPY src src
-RUN touch src/main.rs && cargo build --release --locked && mkdir /empty
+# The version of a release, see .github/workflows/container.yaml. Without it, the one in Cargo.toml.
+ARG VERSION=
+RUN touch src/main.rs && CYDM_HUB_VERSION="$VERSION" cargo build --release --locked && mkdir /empty
 
 RUN mkdir /doc && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /doc/rust.html
 COPY LICENSE THIRD-PARTY.txt /doc/

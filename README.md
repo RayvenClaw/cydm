@@ -1,7 +1,5 @@
 # CYD-M: Cheap Yellow Display Manager
 
-[![Build](https://github.com/RayvenClaw/cydm/actions/workflows/build.yml/badge.svg)](https://github.com/RayvenClaw/cydm/actions/workflows/build.yml)
-
 Flash a CYD once over USB. After that, plugins, settings and firmware updates all go through the web GUI, or for several displays through the [hub](wiki/Hub.md).
 
 - 19 Lua [plugins](wiki/Plugins.md): weather, Home Assistant, Pi-hole, Proxmox, Sonarr, GitHub and more. [Write your own](wiki/Writing-Plugins.md) in the browser.

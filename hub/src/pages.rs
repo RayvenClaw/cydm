@@ -90,7 +90,7 @@ fn page(app: &App, data: &Data, title: &str, here: &str, refresh: Option<u32>, q
                                 }
                             }
                             div.foot {
-                                span.muted { "Version " (env!("CARGO_PKG_VERSION")) }
+                                span.muted { "Version " (crate::VERSION) }
                                 form method="post" action="/logout" { button.quiet title="Log out" { (icon("out")) span { "Log out" } } }
                             }
                         }
