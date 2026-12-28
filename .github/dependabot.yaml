@@ -1,0 +1,44 @@
+# Copyright (C) 2026 RayvenClaw
+# SPDX-License-Identifier: GPL-3.0-only
+# Dependabot proposes all dependency updates in one pull request, once a week, major versions
+# included. Security updates do not wait for the week or the cooldown, and may come on their own.
+#
+# Before merging it, build and test as in wiki/Development.md. When crates changed, also run
+# licenses/generate.py and commit the result: hub/THIRD-PARTY.txt names every crate with its version.
+#
+# Left out, because Dependabot does not read them: the platform and the libraries in platformio.ini,
+# and the PlatformIO version in the workflow. They are raised by hand. The compose files only use
+# the hub's own image.
+version: 2
+
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:17"
+      timezone: Etc/UTC
+
+# Each entry belongs to the group and takes its schedule. The cooldown is there because a hijacked
+# release is usually found and pulled within days.
+updates:
+  - package-ecosystem: cargo
+    directory: /hub
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directory: /hub
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    cooldown:
+      default-days: 7
