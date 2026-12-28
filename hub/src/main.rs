@@ -16,6 +16,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use store::Data;
 
+/// The tag of the release without its v, which the image build passes in. Other builds have the version in Cargo.toml.
+pub const VERSION: &str = match option_env!("CYDM_HUB_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
 /// Lock order where several are needed: data, then live or history, then what belongs to one display. Never held across an await.
 pub struct App {
     pub dir: PathBuf,
@@ -104,7 +110,7 @@ async fn main() -> io::Result<()> {
     let bundled = store::plugin_files(std::path::Path::new("/plugins"))?;
     app.change(|d| bundled.into_iter().for_each(|(id, source)| d.bundle(&id, source))).map_err(io::Error::other)?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-    println!("CYD-M Hub {} on port {port}", env!("CARGO_PKG_VERSION"));
+    println!("CYD-M Hub {VERSION} on port {port}");
     // As PID 1 in a container nothing handles SIGTERM for us. Everything is on disk already, so just stop.
     tokio::spawn(clock::run(app.clone()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

@@ -1,0 +1,102 @@
+# Copyright (C) 2026 RayvenClaw
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Builds the firmware, tests the plugins, and attaches the files to the release of the tag.
+#
+# Runs when a v* tag is pushed (git tag v1.0.0 && git push origin v1.0.0), next to the `container` workflow: a failure here
+# does not keep the hub's image from being published. The version of the firmware is the tag without its v. By hand (Actions,
+# firmware, Run workflow) it builds the same files without releasing them: they lie with the run for two weeks.
+name: firmware
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with -e and pipefail
+
+jobs:
+  firmware:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      # Through the environment, never spliced into a script's text: a tag name may hold `$(...)`.
+      TAG: ${{ github.ref_name }}
+    steps:
+      # The hub reads at most 39 characters of version out of a firmware file.
+      - name: Check the version tag
+        if: github.ref_type == 'tag'
+        run: |
+          [[ $TAG =~ ^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-[0-9A-Za-z.-]{1,20})?$ ]] ||
+            { echo "::error::The firmware needs a tag like v1.2.3"; exit 1; }
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # In the file, so that the source archive of the release builds the same version.
+      - name: Take the version from the tag
+        if: github.ref_type == 'tag'
+        run: |
+          sed -i "s/CYDM_VERSION=.*/CYDM_VERSION=\\\\\"${TAG#v}\\\\\"/" platformio.ini
+          grep -F "CYDM_VERSION=\\\"${TAG#v}\\\"" platformio.ini
+      - name: Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build the firmware
+        run: |
+          pip install platformio==6.2.0
+          pio run
+      - name: Test the plugins
+        run: test/plugins.sh
+      - name: Check that the license notices are complete
+        run: |
+          pio pkg install -g -t "platformio/framework-espidf@3.40406.240122"
+          python3 licenses/generate.py
+          git diff --exit-code -- . ':!platformio.ini'
+      - name: Put the files of the release together
+        run: python3 .github/package.py
+      - name: Keep them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+
+  # Apart from the build: only this may write, and it runs nothing from this repository.
+  release:
+    needs: firmware
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Get the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: firmware
+          path: dist
+      - name: Attach them to the release
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          notes="\`cyd-m-full.bin\` is for the first flash over USB, \`firmware.bin\` for updates. [How to install]($GITHUB_SERVER_URL/$GH_REPO/blob/$TAG/wiki/Getting-Started.md)"
+          # there may be one already, written by hand
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --title "CYD-M ${TAG#v}" --generate-notes --notes "$notes" ||
+            gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" --clobber dist/*
