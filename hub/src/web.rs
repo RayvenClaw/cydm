@@ -396,12 +396,7 @@ async fn plugin_page(State(app): Hub, Path(id): Path<String>, Query(q): Query<Ha
 }
 
 fn store_plugin(app: &App, id: &str, source: String) -> Result<(), String> {
-    if !valid_plugin_id(id) {
-        return Err("File names may use a-z, 0-9, - and _, up to 24 characters".into());
-    }
-    if source.trim().is_empty() || source.len() > store::MAX_PLUGIN {
-        return Err("A plugin needs 1 byte to 128 KB".into());
-    }
+    store::check_plugin(id, &source)?;
     app.change(|d| d.put_plugin(id, source))?;
     app.wake_all();
     Ok(())

@@ -4,6 +4,25 @@ Monitors, updates and manages CYD-M displays (firmware 1.1.0 or newer). The disp
 
 ## Start
 
+In a new folder:
+
+```sh
+curl -fLO https://raw.githubusercontent.com/RayvenClaw/cydm/main/docker-compose.yaml
+curl -fLo .env https://raw.githubusercontent.com/RayvenClaw/cydm/main/.env.example
+mkdir my-plugins
+docker compose up -d
+docker compose logs hub     # shows the generated password, on the first start only
+```
+
+Then open `http://localhost:8080`. Port, password, version and folders can be changed in `.env`; run `docker compose up -d` again afterwards. To upgrade: `docker compose pull && docker compose up -d`.
+
+| In the container | |
+|---|---|
+| `/data` | Configuration: displays, plugin library and settings, firmware, password. A Docker volume, or the folder in `HUB_CONFIG_DIR` |
+| `/plugins/custom` | Your own `.lua` files, from `my-plugins` or the folder in `HUB_PLUGINS_DIR`. Read at every start: `docker compose restart` after a change |
+
+Without Compose:
+
 ```sh
 docker run -d --name cydm-hub --restart unless-stopped -p 8080:8080 -v cydm-hub:/data ghcr.io/rayvenclaw/cyd-m-hub
 docker logs cydm-hub        # shows the generated password, on the first start only
@@ -12,7 +31,7 @@ docker cp cydm-hub:/data/password - | tar -xO    # any time later
 
 From source, in `hub/`: `docker compose up -d`. The published image is for x86-64 only; elsewhere, build it.
 
-Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Everything is stored in the volume; it contains plugin passwords and tokens, so protect its backups.
+Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Everything is stored in `/data`; it contains plugin passwords and tokens, so protect its backups.
 
 ## Add a display
 
@@ -30,8 +49,9 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 | Firmware | Upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
 
 - Search finds entries with all the words, in any order, also `offline` or `plugin error` on Displays. Displays and Activity do not refresh while searching.
-- The image contains `plugins/*.lua`. A newer one (`docker pull`, or `docker compose up -d --build`) adds new ones and updates the others, also on the displays they are assigned to. Plugins you changed, deleted or had uploaded in another version stay as they are.
-- Without Compose, in the main folder: `docker build --build-context repo=. -t cydm-hub hub`
+- The image contains `plugins/*.lua`. A newer one (`docker compose pull`, or `docker compose up -d --build` from source) adds new ones and updates the others, also on the displays they are assigned to. Plugins you changed, deleted or had uploaded in another version stay as they are.
+- Files in `/plugins/custom` follow the same rule, and replace a bundled plugin of the same name. Removing a file does not delete the plugin from the library.
+- From source without Compose, in the main folder: `docker build --build-context repo=. -t cydm-hub hub`
 - The library wins: an assigned plugin that is edited on the display is replaced again.
 - Shared settings are sent once per save. Changing them on one display afterwards works until the next save.
 - Plugins of 32 to 128 KB need a display with an SD card and firmware 1.4; others show why it is missing.

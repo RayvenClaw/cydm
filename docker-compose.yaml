@@ -1,0 +1,31 @@
+# Copyright (C) 2026 RayvenClaw
+# SPDX-License-Identifier: GPL-3.0-only
+# Runs the published image of the hub (linux/amd64). hub/compose.yaml builds it from the source code instead.
+#   cp .env.example .env     # everything in it is optional
+#   mkdir -p my-plugins      # for your own .lua files
+#   docker compose up -d     # http://localhost:8080
+#   docker compose logs hub  # the password made up on the first start
+name: cydm
+
+services:
+  hub:
+    image: ghcr.io/rayvenclaw/cyd-m-hub:${HUB_TAG:-latest}
+    container_name: cydm-hub
+    restart: unless-stopped
+    ports:
+      - "${HUB_HTTP_PORT:-8080}:8080"
+    environment:
+      # Without one, a password is made up and written to the log and /data/password.
+      HUB_PASSWORD: ${HUB_PASSWORD:-}
+    volumes:
+      # Configuration: displays, plugin library and settings, schedules, firmware, password.
+      - ${HUB_CONFIG_DIR:-config}:/data
+      # Your own plugins, added to the library at every start.
+      - ${HUB_PLUGINS_DIR:-./my-plugins}:/plugins/custom:ro
+    # It needs no rights, and writes to /data only.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  config:
