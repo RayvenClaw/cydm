@@ -1,0 +1,1 @@
+[Repository](https://github.com/RayvenClaw/cydm) · [Releases](https://github.com/RayvenClaw/cydm/releases) · [Report a problem](https://github.com/RayvenClaw/cydm/issues) · [Security](https://github.com/RayvenClaw/cydm/blob/main/SECURITY.md) · GPL-3.0-only

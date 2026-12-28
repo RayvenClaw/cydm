@@ -1,9 +1,7 @@
-# Licensing
+Copyright (C) 2026 RayvenClaw. GNU General Public License, version 3 only: [LICENSE](https://github.com/RayvenClaw/cydm/blob/main/LICENSE). No warranty.
 
-Copyright (C) 2026 RayvenClaw. GNU General Public License, version 3 only: [LICENSE](../LICENSE). No warranty.
-
-- Files whose header names it also have an additional permission: [LICENSE-EXCEPTION](../LICENSE-EXCEPTION). Espressif's Wi-Fi libraries exist only as binaries, and without it nobody else could pass on a compiled firmware.
-- Works of others in the binaries: [THIRD-PARTY.txt](../THIRD-PARTY.txt), [hub/THIRD-PARTY.txt](../hub/THIRD-PARTY.txt).
+- Files whose header names it also have an additional permission: [LICENSE-EXCEPTION](https://github.com/RayvenClaw/cydm/blob/main/LICENSE-EXCEPTION). Espressif's Wi-Fi libraries exist only as binaries, and without it nobody else could pass on a compiled firmware.
+- Works of others in the binaries: [THIRD-PARTY.txt](https://github.com/RayvenClaw/cydm/blob/main/THIRD-PARTY.txt), [hub/THIRD-PARTY.txt](https://github.com/RayvenClaw/cydm/blob/main/hub/THIRD-PARTY.txt).
 
 ## Passing on a firmware
 
@@ -19,4 +17,4 @@ Copyright (C) 2026 RayvenClaw. GNU General Public License, version 3 only: [LICE
 | `src/miner.cpp`, `plugins/nerdminer.lua` | [NerdMiner v2](https://github.com/bitmaker-hub/nerdminer_v2), based on [HAN Miner](https://github.com/valerio-vaccaro/HAN) | MIT |
 | `plugins/tdarr.lua`, `plugins/proxmox-bs.lua` | [homepage](https://github.com/gethomepage/homepage) | GPL-3.0 |
 | `plugins/tdarr.lua` | [Homarr](https://github.com/homarr-labs/homarr) | Apache-2.0 |
-| `src/fonts/*.c` | [Montserrat](https://github.com/JulietaUla/Montserrat), [Font Awesome 5 Free](https://fontawesome.com) | [OFL-1.1](../src/fonts/OFL.txt) |
+| `src/fonts/*.c` | [Montserrat](https://github.com/JulietaUla/Montserrat), [Font Awesome 5 Free](https://fontawesome.com) | [OFL-1.1](https://github.com/RayvenClaw/cydm/blob/main/src/fonts/OFL.txt) |

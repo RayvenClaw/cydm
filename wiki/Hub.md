@@ -1,10 +1,8 @@
-# Hub
-
 Monitors, updates and manages CYD-M displays (firmware 1.1.0 or newer). The displays connect to the hub, so they need no fixed address.
 
-It is optional: a single display is managed in its own [web GUI](Getting-Started.md#the-web-gui). The hub is worth it for several, and they go on working while it is off.
+It is optional: a single display is managed in its own [web GUI](https://github.com/RayvenClaw/cydm/wiki/Getting-Started#the-web-gui). The hub is worth it for several, and they go on working while it is off.
 
-![Displays page: one waiting for approval, four online, one offline](images/hub-displays.png)
+![Displays page: one waiting for approval, four online, one offline](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-displays.png)
 
 ## Start
 
@@ -42,7 +40,7 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 1. Under Settings on the display, "Set hub address": `COMPUTER-IP:8080`. Also possible in its web GUI, or over serial with `hub <url>`.
 2. In the hub, compare the code with the one on the display, give it a name and approve.
 
-<img src="images/display-settings.png" width="360" alt="Settings on the display: Hub: Waiting for approval, with the code">
+<img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-settings.png" width="360" alt="Settings on the display: Hub: Waiting for approval, with the code">
 
 ## What it does
 
@@ -74,23 +72,23 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 
 One display, with its live screen:
 
-![Page of one display](images/hub-display.png)
+![Page of one display](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-display.png)
 
 The plugin library:
 
-![Plugins page](images/hub-plugins.png)
+![Plugins page](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugins.png)
 
 One plugin, with the displays that have it, the settings they share and its source:
 
-![Page of the Home Assistant plugin](images/hub-plugin.png)
+![Page of the Home Assistant plugin](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugin.png)
 
 Schedules:
 
-![Schedules page](images/hub-schedules.png)
+![Schedules page](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-schedules.png)
 
 Activity:
 
-![Activity page](images/hub-activity.png)
+![Activity page](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-activity.png)
 
 ## Security
 
@@ -112,4 +110,4 @@ curl -H "Authorization: Bearer $HUB_PASSWORD" -F file=@plugins/ping.lua http://l
 
 ## License
 
-GPL-3.0-only: [LICENSE](../LICENSE). Works of others: [hub/THIRD-PARTY.txt](../hub/THIRD-PARTY.txt). The image has both in `/usr/share/doc/cydm-hub`.
+GPL-3.0-only: [LICENSE](https://github.com/RayvenClaw/cydm/blob/main/LICENSE). Works of others: [hub/THIRD-PARTY.txt](https://github.com/RayvenClaw/cydm/blob/main/hub/THIRD-PARTY.txt). The image has both in `/usr/share/doc/cydm-hub`.

@@ -1,10 +1,8 @@
-# Writing plugins
-
 One `.lua` file (Lua 5.4; 32 KB at most, 128 KB with an SD card) that returns a table. The file name is the plugin's ID.
 
 "Write a new one" and "Edit" in the web GUI open an editor. "Save and show" puts the plugin on the screen at once:
 
-![Editor for a plugin in the web GUI](images/web-gui-editor.png)
+![Editor for a plugin in the web GUI](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/web-gui-editor.png)
 
 ```lua
 return {

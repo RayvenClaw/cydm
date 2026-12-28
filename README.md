@@ -74,7 +74,7 @@ Open `http://localhost:8080`. On each display, enter `COMPUTER-IP:8080` under Se
 
 ## Help
 
-[Troubleshooting](wiki/Troubleshooting.md), everything else in the [wiki](wiki/Home.md). Report security problems as described in [SECURITY.md](SECURITY.md). To build it yourself: [Development](wiki/Development.md).
+[Troubleshooting](wiki/Troubleshooting.md), everything else in the [wiki](https://github.com/RayvenClaw/cydm/wiki). Report security problems as described in [SECURITY.md](SECURITY.md). To build it yourself: [Development](wiki/Development.md).
 
 ## License
 
