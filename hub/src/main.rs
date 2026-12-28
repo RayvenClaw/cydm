@@ -12,7 +12,7 @@ mod web;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use store::Data;
 
@@ -68,7 +68,7 @@ impl App {
     }
 }
 
-fn password(dir: &std::path::Path) -> io::Result<String> {
+fn password(dir: &Path) -> io::Result<String> {
     if let Some(p) = std::env::var("HUB_PASSWORD").ok().filter(|p| !p.is_empty()) {
         return Ok(p);
     }
@@ -101,8 +101,14 @@ async fn main() -> io::Result<()> {
     let dir = PathBuf::from(std::env::var("HUB_DATA").unwrap_or("/data".into()));
     std::fs::create_dir_all(&dir)?;
     let app = App::new(dir.clone(), password(&dir)?)?;
-    let bundled = store::plugin_files(std::path::Path::new("/plugins"))?;
-    app.change(|d| bundled.into_iter().for_each(|(id, source)| d.bundle(&id, source))).map_err(io::Error::other)?;
+    let mut plugins = store::plugin_files(Path::new("/plugins"))?;
+    // The user's own folder, see docker-compose.yaml. One with the name of a bundled plugin replaces it.
+    // A mistake in there must not keep the hub from starting.
+    match store::plugin_files(Path::new("/plugins/custom")) {
+        Ok(own) => plugins.extend(own),
+        Err(e) => println!("Cannot read /plugins/custom: {e}"),
+    }
+    app.change(|d| plugins.into_iter().for_each(|(id, source)| d.bundle(&id, source))).map_err(io::Error::other)?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!("CYD-M Hub {} on port {port}", env!("CARGO_PKG_VERSION"));
     // As PID 1 in a container nothing handles SIGTERM for us. Everything is on disk already, so just stop.

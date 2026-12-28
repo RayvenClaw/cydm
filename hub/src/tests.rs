@@ -487,3 +487,17 @@ async fn lists_can_be_searched() {
     assert!(!refreshes("/?q=").await && !refreshes("/activity?q=").await, "would empty the field while typing");
     std::fs::remove_dir_all(&hub.app.dir).unwrap();
 }
+
+#[test]
+fn a_plugin_folder_may_contain_unusable_files() {
+    let dir = std::env::temp_dir().join(format!("cydm-hub-{}", store::hex(&rand::random::<[u8; 8]>())));
+    assert!(store::plugin_files(&dir).unwrap().is_empty());
+    std::fs::create_dir_all(dir.join("folder.lua")).unwrap();
+    for (name, content) in
+        [("mine.lua", &b"return {}"[..]), ("Not Mine.lua", b"x"), ("empty.lua", b""), ("binary.lua", b"\xff"), ("a.txt", b"x")]
+    {
+        std::fs::write(dir.join(name), content).unwrap();
+    }
+    let found = store::plugin_files(&dir).unwrap();
+    assert_eq!(found.into_iter().collect::<Vec<_>>(), [("mine".to_owned(), "return {}".to_owned())]);
+}

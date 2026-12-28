@@ -171,18 +171,23 @@ impl Data {
     }
 }
 
-/// The .lua files in a folder as (ID, source). None if there is no such folder, as outside the image.
-pub fn plugin_files(dir: &Path) -> io::Result<Vec<(String, String)>> {
+/// The .lua files in a folder as ID and source. None if there is no such folder, as outside the image.
+/// Files that cannot be plugins are skipped with a message.
+pub fn plugin_files(dir: &Path) -> io::Result<BTreeMap<String, String>> {
     let entries = match std::fs::read_dir(dir) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         r => r?,
     };
-    let mut out = Vec::new();
+    let mut out = BTreeMap::new();
     for e in entries {
         let path = e?.path();
+        if path.extension().is_none_or(|x| x != "lua") {
+            continue;
+        }
         let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if path.extension().is_some_and(|x| x == "lua") && valid_plugin_id(id) {
-            out.push((id.to_owned(), std::fs::read_to_string(&path)?));
+        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| check_plugin(id, &s).map(|_| s)) {
+            Ok(source) => _ = out.insert(id.to_owned(), source),
+            Err(e) => println!("Skipped {}: {e}", path.display()),
         }
     }
     Ok(out)
@@ -212,6 +217,16 @@ pub fn now() -> u64 {
 /// The same rule as in the firmware, src/plugins.cpp.
 pub fn valid_plugin_id(id: &str) -> bool {
     (1..=24).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+}
+
+pub fn check_plugin(id: &str, source: &str) -> Result<(), String> {
+    if !valid_plugin_id(id) {
+        return Err("File names may use a-z, 0-9, - and _, up to 24 characters".into());
+    }
+    if source.trim().is_empty() || source.len() > MAX_PLUGIN {
+        return Err("A plugin needs 1 byte to 128 KB".into());
+    }
+    Ok(())
 }
 
 /// Largest plugin a display with an SD card takes, limit() in src/storage.cpp. Without one it is SMALL_PLUGIN.

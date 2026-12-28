@@ -5,4 +5,6 @@ __pycache__/
 target/
 dist/
 .env
+/my-plugins/
+/config/
 web/index.html.gz
