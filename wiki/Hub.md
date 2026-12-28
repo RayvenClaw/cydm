@@ -9,7 +9,7 @@ In a new folder:
 ```sh
 curl -fLO https://raw.githubusercontent.com/RayvenClaw/cydm/main/docker-compose.yaml
 curl -fLo .env https://raw.githubusercontent.com/RayvenClaw/cydm/main/.env.example
-mkdir my-plugins
+mkdir my-plugins && sudo chown 10001 my-plugins    # the hub runs as this user and keeps all plugins in there
 docker compose up -d
 docker compose logs hub     # shows the generated password, on the first start only
 ```
@@ -18,8 +18,8 @@ Then open `http://localhost:8080`. Port, password, version and folders can be ch
 
 | In the container | |
 |---|---|
-| `/data` | Configuration: displays, plugin library and settings, firmware, password. A Docker volume, or the folder in `HUB_CONFIG_DIR` |
-| `/plugins/custom` | Your own `.lua` files, from `my-plugins` or the folder in `HUB_PLUGINS_DIR`. Read at every start: `docker compose restart` after a change |
+| `/data` | Configuration: displays, plugin settings, firmware, password. A Docker volume, or the folder in `HUB_CONFIG_DIR` |
+| `/data/plugins` | The plugin library as `.lua` files: bundled ones, those from the web GUI and those copied from displays. `my-plugins`, or the folder in `HUB_PLUGINS_DIR`. Read at every start: `docker compose restart` after adding or changing a file |
 
 Without Compose:
 
@@ -49,8 +49,8 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 | Firmware | Upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
 
 - Search finds entries with all the words, in any order, also `offline` or `plugin error` on Displays. Displays and Activity do not refresh while searching.
-- The image contains `plugins/*.lua`. A newer one (`docker compose pull`, or `docker compose up -d --build` from source) adds new ones and updates the others, also on the displays they are assigned to. Plugins you changed, deleted or had uploaded in another version stay as they are.
-- Files in `/plugins/custom` follow the same rule, and replace a bundled plugin of the same name. Removing a file does not delete the plugin from the library.
+- The image contains `plugins/*.lua`. A newer one (`docker compose pull`, or `docker compose up -d --build` from source) adds new ones and updates the others, also on the displays they are assigned to. At every start the hub writes each of them to `/data/plugins` if it is missing there or differs. What was there is renamed to `NAME.lua.moved` (then `.moved.2` and so on), which the hub does not load. To go on using your changes, save them under another name.
+- Other plugins stay as they are. Delete them in the web GUI: one whose file was only removed from the folder is written again.
 - From source without Compose, in the main folder: `docker build --build-context repo=. -t cydm-hub hub`
 - The library wins: an assigned plugin that is edited on the display is replaced again.
 - Shared settings are sent once per save. Changing them on one display afterwards works until the next save.

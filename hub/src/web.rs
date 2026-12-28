@@ -364,10 +364,12 @@ async fn to_library(State(app): Hub, Path((id, plugin)): Path<(String, String)>)
         if r.status != 200 {
             return Err(source);
         }
+        store::check_plugin(&plugin, &source)?;
         app.change(|d| {
-            d.put_plugin(&plugin, source);
+            d.save_plugin(&app.dir, &plugin, source)?;
             d.install(&plugin, &id, true);
-        })
+            Ok(())
+        })?
     };
     let r = r.await;
     app.wake_all();
@@ -397,7 +399,7 @@ async fn plugin_page(State(app): Hub, Path(id): Path<String>, Query(q): Query<Ha
 
 fn store_plugin(app: &App, id: &str, source: String) -> Result<(), String> {
     store::check_plugin(id, &source)?;
-    app.change(|d| d.put_plugin(id, source))?;
+    app.change(|d| d.save_plugin(&app.dir, id, source))??;
     app.wake_all();
     Ok(())
 }
@@ -475,13 +477,14 @@ async fn show_everywhere(State(app): Hub, Path(id): Path<String>) -> Response {
 
 async fn delete_plugin(State(app): Hub, Path(id): Path<String>) -> Response {
     let r = app.change(|d| {
+        d.delete_plugin(&app.dir, &id)?;
         for dev in d.devices.keys().cloned().collect::<Vec<_>>() {
             d.install(&id, &dev, false);
         }
-        d.plugins.remove(&id)
+        Ok(())
     });
     app.wake_all();
-    back("/plugins", r.map(|_| "Plugin deleted from the library and the displays".into()))
+    back("/plugins", r.and_then(|r| r).map(|_| "Plugin deleted from the library and the displays".into()))
 }
 
 // ---- schedules and activity

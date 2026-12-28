@@ -24,9 +24,9 @@ pub struct Data {
     /// What happened to the displays, oldest first.
     #[serde(default)]
     pub events: VecDeque<Event>,
-    /// Plugins that came with the hub, with the hash of the version last offered to the library.
-    #[serde(default)]
-    pub bundled: BTreeMap<String, String>,
+    /// Plugins that come with the hub. It restores them at every start.
+    #[serde(skip)]
+    pub bundled: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -152,12 +152,60 @@ impl Data {
         p.source = source;
     }
 
-    /// Adds a plugin that comes with the hub, or updates it. One that was changed or deleted here stays that way.
-    pub fn bundle(&mut self, id: &str, source: String) {
-        let last = self.bundled.insert(id.to_owned(), sha256(source.as_bytes()));
-        if self.plugins.get(id).map(|p| &p.hash) == last.as_ref() {
-            self.put_plugin(id, source);
+    /// Saves a plugin as a .lua file and in the library.
+    pub fn save_plugin(&mut self, dir: &Path, id: &str, source: String) -> Result<(), String> {
+        write_plugin(dir, id, &source).map_err(|e| format!("Could not save {id}.lua: {e}"))?;
+        self.put_plugin(id, source);
+        Ok(())
+    }
+
+    pub fn delete_plugin(&mut self, dir: &Path, id: &str) -> Result<(), String> {
+        if self.plugins.contains_key(id) {
+            match std::fs::remove_file(plugin_path(dir, id)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("Could not delete {id}.lua: {e}")),
+                _ => _ = self.plugins.remove(id),
+            }
         }
+        Ok(())
+    }
+
+    /// Makes the library and its folder the same at a start. Bundled plugins are always as in the image; what else
+    /// was there under their name is moved aside. Of the others the file wins, and one that has none, as from before
+    /// there was a folder, gets it.
+    pub fn sync_plugins(&mut self, bundled: BTreeMap<String, String>, dir: &Path) -> io::Result<()> {
+        self.bundled = bundled.keys().cloned().collect();
+        // Before anything that can fail, so a hub that cannot use the folder has them too.
+        for (id, source) in &bundled {
+            if !self.plugins.contains_key(id) {
+                self.put_plugin(id, source.clone());
+            }
+        }
+        let mut files = plugin_files(&dir.join("plugins"))?;
+        for (id, source) in bundled {
+            let path = plugin_path(dir, &id);
+            if files.remove(&id).as_ref() != Some(&source) {
+                let old = &self.plugins[&id].source;
+                if path.symlink_metadata().is_ok() {
+                    let to = moved_path(&path);
+                    std::fs::rename(&path, &to)?;
+                    println!("Moved another version of the bundled {id}.lua to {}", to.display());
+                } else if *old != source {
+                    write(&moved_path(&path), old.as_bytes(), 0o644)?;
+                }
+                write_plugin(dir, &id, &source)?;
+            }
+            self.put_plugin(&id, source);
+        }
+        for (id, source) in files {
+            self.put_plugin(&id, source);
+        }
+        for (id, p) in &self.plugins {
+            // Not over a file of the user's that was skipped.
+            if plugin_path(dir, id).symlink_metadata().is_err() {
+                write_plugin(dir, id, &p.source)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn install(&mut self, plugin: &str, device: &str, wanted: bool) {
@@ -193,10 +241,29 @@ pub fn plugin_files(dir: &Path) -> io::Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
-/// Written completely or not at all, and readable only by the hub: it holds tokens.
+fn plugin_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("plugins").join(format!("{id}.lua"))
+}
+
+/// The first free one of x.lua.moved, x.lua.moved.2, x.lua.moved.3 and so on.
+fn moved_path(path: &Path) -> PathBuf {
+    let name = |n: u32| PathBuf::from(if n == 1 { format!("{}.moved", path.display()) } else { format!("{}.moved.{n}", path.display()) });
+    (1..).map(name).find(|p| p.symlink_metadata().is_err()).unwrap()
+}
+
+fn write_plugin(dir: &Path, id: &str, source: &str) -> io::Result<()> {
+    write(&plugin_path(dir, id), source.as_bytes(), 0o644)
+}
+
+/// Readable only by the hub: it holds tokens.
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    let tmp: PathBuf = path.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    write(path, data, 0o600)
+}
+
+/// Written completely or not at all.
+fn write(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
+    let tmp: PathBuf = PathBuf::from(format!("{}.tmp", path.display()));
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
     f.write_all(data)?;
     f.sync_all()?;
     std::fs::rename(tmp, path)
@@ -283,26 +350,49 @@ mod tests {
     }
 
     #[test]
-    fn bundled_plugins_follow_the_image_but_not_over_the_users_changes() {
+    fn the_plugin_folder_and_the_library_are_the_same_after_a_start() {
+        let dir = std::env::temp_dir().join(format!("cydm-hub-{}", hex(&rand::random::<[u8; 8]>())));
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        let image = |v: &str| BTreeMap::from(["same", "edited", "deleted"].map(|id| (id.to_owned(), v.to_owned())));
+        let file = |id: &str| std::fs::read_to_string(plugin_path(&dir, id)).unwrap();
+        let moved = |name: &str| std::fs::read_to_string(dir.join("plugins").join(name)).ok();
         let mut d = Data::default();
-        let source = |d: &Data, id: &str| d.plugins.get(id).map(|p| p.source.clone());
-        d.put_plugin("own", "mine".into());
-        for id in ["same", "edited", "deleted", "own"] {
-            d.bundle(id, "v1".into());
-        }
-        assert_eq!(source(&d, "same").as_deref(), Some("v1"));
-        assert_eq!(source(&d, "own").as_deref(), Some("mine"), "uploaded before the hub came with it");
+        d.put_plugin("old", "from hub.json".into());
         d.put_plugin("edited", "mine".into());
-        d.plugins.remove("deleted");
-        for v in ["v1", "v2", "v3"] {
-            for id in ["same", "edited", "deleted", "own"] {
-                d.bundle(id, v.into());
-            }
-            assert_eq!(source(&d, "same").as_deref(), Some(v));
-            assert_eq!(source(&d, "edited").as_deref(), Some("mine"));
-            assert_eq!(source(&d, "own").as_deref(), Some("mine"));
-            assert_eq!(source(&d, "deleted"), None);
+        assert!(d.sync_plugins(image("v1"), &dir.join("missing")).is_err());
+        assert_eq!(
+            (d.plugins["same"].source.as_str(), d.plugins["edited"].source.as_str()),
+            ("v1", "mine"),
+            "nothing is lost without a folder"
+        );
+        d.sync_plugins(image("v1"), &dir).unwrap();
+        assert_eq!((file("old").as_str(), file("edited").as_str(), file("deleted").as_str()), ("from hub.json", "v1", "v1"));
+        assert_eq!(moved("edited.lua.moved").as_deref(), Some("mine"), "from before there was a folder");
+
+        d.save_plugin(&dir, "own", "mine".into()).unwrap();
+        assert_eq!(file("own"), "mine");
+        d.save_plugin(&dir, "gone", "x".into()).unwrap();
+        d.delete_plugin(&dir, "gone").unwrap();
+        d.save_plugin(&dir, "edited", "mine again".into()).unwrap();
+        d.delete_plugin(&dir, "deleted").unwrap();
+        assert!(!plugin_path(&dir, "gone").exists() && !plugin_path(&dir, "deleted").exists());
+        std::fs::write(plugin_path(&dir, "own"), "changed by hand").unwrap();
+        std::fs::write(plugin_path(&dir, "added"), "by hand").unwrap();
+        std::fs::write(plugin_path(&dir, "old"), "").unwrap();
+
+        d.sync_plugins(image("v2"), &dir).unwrap();
+        for (id, source) in [("same", "v2"), ("edited", "v2"), ("deleted", "v2"), ("own", "changed by hand"), ("added", "by hand")] {
+            assert_eq!((file(id).as_str(), d.plugins[id].source.as_str()), (source, source), "{id}");
         }
+        assert_eq!((file("old").as_str(), d.plugins["old"].source.as_str()), ("", "from hub.json"), "unusable files are left alone");
+        assert!(!d.plugins.contains_key("gone"));
+        assert_eq!(moved("edited.lua.moved").as_deref(), Some("mine"), "an earlier one is kept");
+        assert_eq!(moved("edited.lua.moved.2").as_deref(), Some("mine again"));
+        let count = || std::fs::read_dir(dir.join("plugins")).unwrap().count();
+        let files = count();
+        d.sync_plugins(image("v2"), &dir).unwrap();
+        assert_eq!(count(), files, "nothing to do");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -273,7 +273,10 @@ async fn a_display_from_first_contact_to_firmware_update() {
     assert!(hub.admin("/firmware", "GET").await.contains("Done"));
 
     // Taken out of the library: gone from the display too, and all of it survives a restart
+    let file = hub.app.dir.join("plugins/ping.lua");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "return 1");
     hub.admin("/plugins/ping/delete", "").await;
+    assert!(!file.exists());
     until("removal", || has("DELETE /api/plugin id=ping")).await;
     let again = store::Data::load(&hub.app.dir).unwrap();
     assert!(again.devices.contains_key(ID) && again.plugins.contains_key("bad") && !again.plugins.contains_key("ping"));
