@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<!-- Copyright (C) 2026 RayvenClaw. Additional permission: see LICENSE-EXCEPTION.
+     SPDX-License-Identifier: GPL-3.0-only WITH AdditionRef-CYD-M-exception -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CYD-M</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%230b6e6a'/><path d='M7.5 9h17v11h-17zM12.5 24h7M16 20v4' fill='none' stroke='white' stroke-width='2'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f6f3, #121311);
+  --sidebar-bg: light-dark(#f0eee9, #0d0e0c);
+  --surface: light-dark(#ffffff, #1a1c19);
+  --surface-2: light-dark(#f2f0eb, #222420);
+  --surface-hover: light-dark(#e9e6e0, #2b2d29);
+  --border: light-dark(#e7e4dd, #2b2d28);
+  --border-strong: light-dark(#d4d0c7, #3e413b);
+  --border-control: light-dark(#86817a, #77746b);
+  --text: light-dark(#1c1b19, #ecebe6);
+  --text-muted: light-dark(#5f5b53, #a4a198);
+  --accent: light-dark(#0b6e6a, #4fb5ad);
+  --accent-hover: color-mix(in srgb, var(--accent) 84%, light-dark(#000, #fff));
+  --accent-contrast: light-dark(#fff, #0a1413);
+  --accent-soft: light-dark(color-mix(in srgb, var(--accent) 12%, #fff), color-mix(in srgb, var(--accent) 20%, #121311));
+  --accent-text: light-dark(var(--accent), color-mix(in srgb, var(--accent) 84%, #fff));
+  --ok: light-dark(#1f6b3a, #6fcf8f);
+  --danger: light-dark(#b4232c, #ef8a8f);
+  --danger-bg: light-dark(#fbe9e8, #331719);
+  --shadow-sm: 0 1px 2px light-dark(rgb(40 32 20 / 6%), rgb(0 0 0 / 40%)), 0 4px 14px -4px light-dark(rgb(40 32 20 / 10%), rgb(0 0 0 / 45%));
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --control-h: 2.25rem;
+  --control-h-sm: 1.875rem;
+  --pad: 1.25rem;
+}
+@media (pointer: coarse) { :root { --control-h: 2.75rem; --control-h-sm: 2.5rem; } }
+* { box-sizing: border-box; }
+html { accent-color: var(--accent); scrollbar-color: var(--border-strong) transparent; }
+body { margin: 0; font: 0.875rem / 1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; background: var(--bg); color: var(--text); }
+h1, h2 { font-weight: 600; line-height: 1.25; letter-spacing: -0.02em; }
+h1 { font-size: 1.625rem; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.25rem; margin: 0 0 0.75rem; }
+section { margin-bottom: 1.75rem; scroll-margin-top: 1rem; }
+.muted { color: var(--text-muted); font-size: 0.8125rem; }
+.shell { display: grid; grid-template-columns: 13rem minmax(0, 1fr); min-height: 100dvh; }
+aside { background: var(--sidebar-bg); border-right: 1px solid var(--border); padding: 1rem 0.75rem; position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 1rem; }
+.logo { display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.625rem; font-weight: 650; font-size: 1rem; letter-spacing: -0.03em; }
+.logo svg { width: 1.75rem; height: 1.75rem; fill: none; stroke: var(--accent-contrast); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.logo rect { fill: var(--accent); stroke: none; }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav a { padding: 0.4rem 0.75rem; border-radius: var(--radius); text-decoration: none; color: color-mix(in srgb, var(--text) 78%, var(--text-muted)); }
+nav a:hover { background: var(--surface-hover); color: var(--text); }
+aside .muted { margin: auto 0 0; padding: 0.5rem 0.75rem 0; border-top: 1px solid var(--border); }
+main { padding: 2rem clamp(1.5rem, 3vw, 2.75rem); width: 100%; max-width: 88rem; min-width: 0; }
+.head { margin-bottom: 1rem; }
+.detail { display: grid; grid-template-columns: minmax(0, 23rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.board { padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+#screen { display: block; width: 100%; background: #0d1117; border-radius: var(--radius-sm); cursor: crosshair; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.under { margin: 0.75rem 0 1.5rem; }
+button, .file, input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-control); border-radius: var(--radius); min-height: var(--control-h); padding: 0.3rem 0.75rem; }
+button, .file { display: inline-flex; align-items: center; border-color: var(--border-strong); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+:is(button, .file):hover { background: var(--surface-hover); }
+button.go { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+button.go:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.del { color: var(--danger); }
+button.del:hover { background: var(--danger-bg); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+:focus-visible, .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.file input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
+input[type="checkbox"] { width: 1rem; height: 1rem; min-height: 0; margin: 0; flex: none; }
+input[type="range"] { padding: 0; }
+.card, #list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.card { padding: 1.25rem; max-width: 40rem; }
+.card > :first-child { margin-top: 0; }
+.card > :last-child { margin-bottom: 0; }
+#log { height: 16rem; overflow: auto; margin: 0; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); font: 0.75rem / 1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+#list { list-style: none; margin: 0 0 0.75rem; padding: 0.25rem 1.25rem; }
+#list li { padding: 0.75rem 0; }
+#list li + li { border-top: 1px solid var(--border); }
+#list p { margin: 0 0 0.5rem; color: var(--text-muted); font-size: 0.8125rem; }
+#list .err { color: var(--danger); overflow-wrap: anywhere; }
+#list button { min-height: var(--control-h-sm); padding: 0 0.6rem; font-size: 0.8125rem; }
+.name { font-weight: 600; }
+.ver { color: var(--text-muted); font-size: 0.8125rem; margin-left: 0.4rem; }
+.st { margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 500; color: var(--accent-text); background: var(--accent-soft); }
+#drop { border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: 1rem 1.25rem; }
+#drop.over { border-color: var(--accent); background: var(--accent-soft); }
+#drop p { margin: 0 0 0.6rem; }
+label.f { display: block; margin: 0.75rem 0; font-size: 0.8125rem; font-weight: 500; }
+label.c { display: flex; gap: 0.5rem; align-items: center; margin: 0.75rem 0; }
+.f :is(input, select, textarea) { display: block; width: 100%; margin-top: 0.25rem; font-size: 0.875rem; font-weight: 400; }
+.f textarea { min-height: 8rem; resize: vertical; }
+@media (pointer: coarse) { :root :is(input, textarea) { font-size: max(16px, 0.875rem); } input[type="checkbox"] { width: 1.375rem; height: 1.375rem; } }
+dialog { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 1.25rem; width: min(35rem, 94vw); }
+dialog.wide { width: min(60rem, 96vw); }
+dialog::backdrop { background: light-dark(rgb(20 18 14 / 45%), rgb(0 0 0 / 60%)); }
+#code { width: 100%; height: 60vh; font: 0.8125rem / 1.5 var(--mono); white-space: pre; tab-size: 2; }
+.msg { color: var(--danger); min-height: 1.5em; margin: 0.5rem 0; overflow-wrap: anywhere; }
+#toast { position: fixed; right: 1rem; bottom: 1rem; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm); padding: 0.6rem 1rem; border-radius: var(--radius); max-width: min(22rem, calc(100vw - 2rem)); }
+#toast:empty { display: none; }
+progress { width: 100%; }
+@media (max-width: 1000px) { .detail { grid-template-columns: minmax(0, 1fr); } .board { max-width: 26rem; } }
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  aside { position: static; height: auto; gap: 0.25rem; padding: 0.5rem 0.75rem; border-right: 0; border-bottom: 1px solid var(--border); }
+  nav { flex-direction: row; flex-wrap: wrap; }
+  aside .muted { display: none; }
+  main { padding: 1.25rem 0.75rem; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+<aside>
+  <span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M7.5 9h17v11h-17zM12.5 24h7M16 20v4"/></svg>CYD-M</span>
+  <nav><a href="#plugins">Plugins</a><a href="#s-hub">Hub</a><a href="#s-display">Display</a><a href="#s-update">Update</a></nav>
+  <p class="muted">Version <span id="ver"></span></p>
+</aside>
+<main>
+<div class="head"><h1 id="title">CYD-M</h1><span id="status" class="muted">Connecting</span></div>
+<div class="detail">
+<div>
+  <div class="board"><img id="screen" alt="Current contents of the display. Click to tap." draggable="false"></div>
+  <div class="row under">
+    <button id="home">Home</button><button id="shot">Refresh</button>
+    <label class="row"><input type="checkbox" id="live"> Live</label>
+  </div>
+  <h2>Log</h2><pre id="log" tabindex="0"></pre>
+</div>
+<div>
+  <section id="plugins"><h2>Plugins</h2>
+    <ul id="list"></ul>
+    <p id="storage" class="muted"></p>
+    <div id="drop"><p class="muted">Drop a .lua file here. Uploading a file with the same name updates that plugin and keeps its settings.</p>
+      <div class="row"><label class="file">Upload plugin<input type="file" id="up" accept=".lua" multiple></label><button id="new">Write a new one</button></div></div>
+  </section>
+  <section id="s-hub"><h2>Hub</h2>
+    <form class="card" id="hub">
+      <p class="muted">A CYD-M Hub manages several displays in one place. It gets full control over this one.</p>
+      <label class="f">Hub address<input name="url" placeholder="http://192.168.1.10:8080" maxlength="120"></label>
+      <p id="hubstatus"></p>
+      <button class="go">Save hub</button>
+    </form>
+  </section>
+  <section id="s-display"><h2>Display</h2>
+    <form class="card" id="device">
+      <label class="f">Name<input name="name" maxlength="40" required></label>
+      <label class="f">Brightness<input type="range" name="brightness" min="5" max="255"></label>
+      <label class="f">Dim after minutes without a touch (0 = never)<input type="number" name="dim" min="0" max="1440"></label>
+      <label class="f">Start with<select name="autostart"></select></label>
+      <label class="c"><input type="checkbox" name="flip"> Rotate by 180 degrees</label>
+      <label class="c"><input type="checkbox" name="invert"> Invert colours (if the screen looks like a negative)</label>
+      <label class="f">Time zone (POSIX format)<input name="tz" maxlength="60"></label>
+      <div class="row"><button class="go">Save display</button><button type="button" id="cal">Calibrate touch</button><button type="button" id="detect">Detect panel again</button></div>
+      <p id="panel" class="muted"></p>
+    </form>
+  </section>
+  <section id="s-update"><h2>Update CYD-M</h2>
+    <form class="card" id="fw">
+      <p class="muted">Plugins and settings are kept.</p>
+      <label class="f">firmware.bin<input type="file" name="bin" accept=".bin" required></label>
+      <progress max="1" value="0" hidden></progress><div class="msg" role="alert"></div>
+      <button class="go">Install update</button>
+    </form>
+  </section>
+  <section id="s-about"><h2>About</h2>
+    <p class="muted">Copyright (C) 2026 RayvenClaw. CYD-M is free software: you may pass it on and change it under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>. It comes without any warranty. <a href="https://github.com/RayvenClaw/cydm">Source, additional permission and licenses of included works</a></p>
+  </section>
+</div>
+</div>
+</main>
+</div>
+<dialog id="set"><h2></h2><form><div class="fields"></div><div class="msg" role="alert"></div>
+  <div class="row"><button class="go">Save settings</button><button type="button" class="x">Cancel</button></div></form></dialog>
+<dialog id="edit" class="wide"><h2>Edit plugin</h2><form>
+  <label class="f">File name<input name="id" pattern="[a-z0-9_\-]{1,24}" required title="a-z, 0-9, - and _, up to 24 characters"></label>
+  <textarea id="code" spellcheck="false" aria-label="Plugin source"></textarea><div class="msg" role="alert"></div>
+  <div class="row"><button class="go">Save and show</button><button type="button" class="x">Cancel</button></div></form></dialog>
+<div id="toast" role="status"></div>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const TEMPLATE = `local function start(cfg)
+  local n = 0
+  local label = ui.label { x = 12, y = 12, w = 296, size = 28, text = cfg.greeting }
+  ui.button { x = 12, y = 70, w = 140, h = 48, text = "Tap me", on_click = function()
+    n = n + 1
+    label:set { text = "Tapped " .. n }
+  end }
+end
+
+return {
+  name = "My plugin",
+  version = "1.0",
+  description = "What it does",
+  settings = {
+    { key = "greeting", label = "Greeting", type = "text", default = "Hello" },
+  },
+  start = start,
+}
+`;
+let state = null, logNext = 0, frame = 0, toastTimer;
+
+function toast(t) { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').textContent = '', 4000); }
+async function api(method, path, body) {
+  const r = await fetch('/api/' + path, { method, body, headers: { 'X-CYDM': '1' } });
+  if (!r.ok) throw new Error(await r.text() || r.statusText);
+  return r;
+}
+const act = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
+const q = encodeURIComponent;
+
+async function shot() {
+  const bmp = await (await api('GET', 'screen.bmp?have=' + frame)).arrayBuffer();
+  if (!bmp.byteLength) return;  // unchanged
+  frame = new DataView(bmp).getUint32(6, true);
+  const old = $('#screen').src;
+  $('#screen').src = URL.createObjectURL(new Blob([bmp], { type: 'image/bmp' }));
+  if (old) URL.revokeObjectURL(old);
+}
+const later = () => setTimeout(act(shot), 500);
+
+async function load() {
+  state = await (await api('GET', 'state')).json();
+  $('#status').textContent = `${state.ip} on ${state.ssid} (${state.rssi} dBm), ${Math.round(state.heap / 1024)} KB free, up ${Math.floor(state.uptime / 60)} min`;
+  $('#ver').textContent = state.version;
+  $('#list').replaceChildren(...state.plugins.map(row));
+  if (!state.plugins.length) $('#list').append(el('li', { textContent: 'No plugins yet. Upload one below.' }));
+  $('#panel').textContent = `${state.device.width}x${state.device.height}, ${state.device.panel}`;
+  $('#storage').textContent = state.storage.card_mb ? `Stored on the SD card (${(state.storage.card_mb / 1024).toFixed(1)} GB), up to 128 KB each.` : 'Stored in the display, up to 32 KB each. With a micro SD card, up to 128 KB.';
+  $('#screen').style.aspectRatio = state.device.width / state.device.height;
+  document.title = state.device.name + ' - CYD-M';
+  $('#title').textContent = state.device.name;
+  $('#hubstatus').textContent = state.hub.status;
+  if (!$('#hub').contains(document.activeElement)) $('#hub').url.value = state.hub.url;
+  const f = $('#device');
+  if (!f.contains(document.activeElement)) {
+    f.brightness.value = state.device.brightness; f.tz.value = state.device.tz;
+    f.elements.name.value = state.device.name; f.dim.value = state.device.dim;
+    const auto = state.device.autostart, first = [['', 'What was on screen last'], ...state.plugins.map(p => [p.id, p.name])];
+    if (!first.some(([id]) => id === auto)) first.push([auto, auto + ' (missing)']);  // perhaps on an SD card that is not in
+    f.autostart.replaceChildren(...first.map(([value, textContent]) => el('option', { value, textContent })));
+    f.autostart.value = auto;
+    f.flip.checked = state.device.flip; f.invert.checked = state.device.invert;
+  }
+}
+function row(p) {
+  const btn = (t, fn, c = '') => el('button', { textContent: t, className: c, onclick: act(fn) });
+  const on = p.id === state.active;
+  const li = el('li', {},
+    el('div', {}, el('span', { className: 'name', textContent: p.name }), el('span', { className: 'ver', textContent: p.version }), on ? el('span', { className: 'st', textContent: 'On screen' }) : ''),
+    el('p', { textContent: p.description }));
+  if (p.error) li.append(el('p', { className: 'err', textContent: p.error }));
+  const r = el('div', { className: 'row' }, btn(on ? 'Restart' : 'Show', () => run(p.id), on ? '' : 'go'));
+  if (p.settings.length) r.append(btn('Settings', () => settings(p)));
+  r.append(btn('Edit', () => edit(p.id)), btn('Delete', async () => {
+    if (!confirm(`Delete ${p.name} and its settings?`)) return;
+    await api('DELETE', 'plugin?id=' + q(p.id)); await load(); later();
+  }, 'del'));
+  li.append(r);
+  return li;
+}
+async function run(id) { await api('POST', 'run?id=' + q(id)); await load(); later(); }
+
+function settings(p) {
+  const d = $('#set'), box = $('.fields', d);
+  $('h2', d).textContent = p.name;
+  box.replaceChildren(...p.settings.map(s => {
+    const v = p.values[s.key];
+    if (s.type === 'bool') return el('label', { className: 'c' }, el('input', { type: 'checkbox', name: s.key, checked: v }), s.label);
+    const i = s.type === 'lines' ? el('textarea', { name: s.key, value: v })
+      : el('input', { name: s.key, value: v, type: s.type === 'secret' ? 'password' : s.type === 'number' ? 'number' : 'text', step: 'any', autocomplete: 'off' });
+    if (s.type === 'secret' && p.secrets.includes(s.key)) i.placeholder = 'Saved. Leave empty to keep it.';
+    return el('label', { className: 'f' }, s.label, i);
+  }));
+  $('.msg', d).textContent = '';
+  $('form', d).onsubmit = async e => {
+    e.preventDefault();
+    const out = {};
+    for (const s of p.settings) {
+      const i = e.target.elements[s.key];
+      if (s.type === 'secret' && !i.value) continue;
+      out[s.key] = s.type === 'bool' ? i.checked : s.type === 'number' ? Number(i.value) : i.value;
+    }
+    try { await api('POST', 'settings?id=' + q(p.id), JSON.stringify(out)); d.close(); toast('Settings saved'); await load(); later(); }
+    catch (x) { $('.msg', d).textContent = x.message; }
+  };
+  d.showModal();
+}
+async function save(id, src) {
+  const b = new TextEncoder().encode(src), part = 8192, to = 'plugin?id=' + q(id);
+  if (b.length <= part) await api('POST', to, b);
+  else {  // the display cannot hold a large file in memory
+    if (b.length > state.storage.limit) throw new Error(`The limit is ${state.storage.limit / 1024} KB` + (state.storage.card_mb ? '' : ', more with an SD card'));
+    for (let at = 0; at < b.length; at += part) await api('POST', `${to}&at=${at}`, b.slice(at, at + part));
+    await api('POST', `${to}&size=${b.length}`);
+  }
+  await run(id);
+}
+async function edit(id) {
+  const d = $('#edit'), f = $('form', d);
+  $('#code').value = id ? await (await api('GET', 'plugin?id=' + q(id))).text() : TEMPLATE;
+  f.elements.id.value = id || ''; f.elements.id.readOnly = !!id;
+  $('.msg', d).textContent = '';
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const name = f.elements.id.value;
+    if (!id && state.plugins.some(p => p.id === name)) return $('.msg', d).textContent = 'That name is taken.';
+    try { await save(name, $('#code').value); d.close(); }
+    catch (x) { $('.msg', d).textContent = x.message; }
+  };
+  d.showModal();
+}
+async function upload(files) {
+  for (const f of files) {
+    const id = f.name.replace(/\.lua$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 24);
+    await save(id, await f.text());
+    toast(f.name + ' installed');
+  }
+}
+async function poll() {
+  const r = await (await api('GET', 'log?since=' + logNext)).json();
+  const box = $('#log'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  if (r.next < logNext) box.textContent = '';
+  logNext = r.next;
+  if (r.lines.length) { box.append(r.lines.join('\n') + '\n'); if (end) box.scrollTop = box.scrollHeight; }
+}
+
+$('#screen').onclick = act(async e => {
+  const b = e.target.getBoundingClientRect();
+  await api('POST', `tap?x=${Math.floor((e.clientX - b.left) * state.device.width / b.width)}&y=${Math.floor((e.clientY - b.top) * state.device.height / b.height)}`);
+  setTimeout(act(async () => { await shot(); await load(); }), 400);
+});
+$('#home').onclick = act(() => run(''));
+$('#shot').onclick = act(shot);
+$('#new').onclick = act(() => edit(''));
+$('#up').onchange = act(async e => { try { await upload([...e.target.files]); } finally { e.target.value = ''; } });
+$('#cal').onclick = act(async () => { await api('POST', 'calibrate'); toast('Tap the four corner arrows on the display'); });
+$('#detect').onclick = act(async () => {
+  if (!confirm('The device restarts, and you may have to choose the right picture on the display itself.')) return;
+  await api('POST', 'detect'); toast('Restarting. Check the display.');
+});
+for (const x of document.querySelectorAll('.x')) x.onclick = () => x.closest('dialog').close();
+const drop = $('#drop');
+addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('drop', act(async e => { e.preventDefault(); drop.classList.remove('over'); await upload([...e.dataTransfer.files].filter(f => /\.lua$/i.test(f.name))); }));
+$('#device').onsubmit = act(async e => {
+  e.preventDefault(); const f = e.target;
+  await api('POST', 'device', JSON.stringify({ brightness: Number(f.brightness.value), flip: f.flip.checked, invert: f.invert.checked, tz: f.tz.value, name: f.elements.name.value, dim: Number(f.dim.value), autostart: f.autostart.value }));
+  toast('Display saved'); await load(); later();
+});
+$('#hub').onsubmit = act(async e => {
+  e.preventDefault(); await api('POST', 'hub', JSON.stringify({ url: e.target.url.value }));
+  document.activeElement.blur(); toast('Hub saved'); setTimeout(act(load), 3000);
+});
+$('#fw').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, bar = $('progress', f), msg = $('.msg', f), b = $('button', f), x = new XMLHttpRequest();
+  const done = t => { msg.textContent = t; b.disabled = false; bar.hidden = true; };
+  b.disabled = true; bar.hidden = false; bar.value = 0; msg.textContent = '';
+  x.open('POST', '/api/update'); x.setRequestHeader('X-CYDM', '1');
+  x.upload.onprogress = p => bar.value = p.loaded / p.total;
+  x.onerror = () => done('The connection dropped. The installed version is unchanged.');
+  x.onload = () => { if (x.status !== 200) return done(x.responseText); done(''); toast('Installed. The display is restarting.'); setTimeout(() => location.reload(), 12000); };
+  x.send(f.bin.files[0]);
+};
+(async function tick() {
+  if (!document.hidden) {
+    try { if (!state) { await load(); await shot(); } await poll(); if ($('#live').checked) await shot(); }
+    catch (e) { $('#status').textContent = 'Not responding: ' + e.message; }
+  }
+  setTimeout(tick, 2000);
+})();
+</script>
+</body>
+</html>

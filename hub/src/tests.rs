@@ -1,0 +1,489 @@
+// Copyright (C) 2026 RayvenClaw
+// SPDX-License-Identifier: GPL-3.0-only
+//! The real server with a simulated display on the other end of the socket.
+
+use crate::{App, clock, fleet, store, web};
+use futures_util::{SinkExt, StreamExt};
+use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::sleep;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+const ID: &str = "5c013b000001";
+
+struct Hub {
+    app: Arc<App>,
+    addr: String,
+}
+
+impl Hub {
+    async fn start() -> Hub {
+        let dir = std::env::temp_dir().join(format!("cydm-hub-{}", store::hex(&rand::random::<[u8; 8]>())));
+        let app = App::new(dir, "secret".into()).unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(web::serve(l, app.clone()));
+        Hub { app, addr }
+    }
+
+    async fn http(&self, method: &str, path: &str, headers: &str, body: &[u8]) -> (u16, String) {
+        let mut s = TcpStream::connect(&self.addr).await.unwrap();
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n",
+            self.addr,
+            body.len()
+        );
+        s.write_all(head.as_bytes()).await.unwrap();
+        s.write_all(body).await.unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap();
+        let out = String::from_utf8_lossy(&out).into_owned();
+        (out[9..12].parse().unwrap(), out)
+    }
+
+    async fn admin(&self, path: &str, form: &str) -> String {
+        let h = "Authorization: Bearer secret\r\nContent-Type: application/x-www-form-urlencoded\r\n";
+        let (code, text) =
+            self.http(if form == "GET" { "GET" } else { "POST" }, path, h, if form == "GET" { b"" } else { form.as_bytes() }).await;
+        assert!(code == 200 || code == 303, "{path}: {text}");
+        assert!(!text.contains("?err="), "{path}: {text}");
+        text
+    }
+}
+
+async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if ok() {
+            return;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out: {what}");
+}
+
+fn key(n: u8) -> SigningKey {
+    SigningKey::from_slice(&[n; 32]).unwrap()
+}
+
+fn public(k: &SigningKey) -> String {
+    store::hex(k.verifying_key().to_sec1_point(true).as_bytes())
+}
+
+/// `None` signs in with the token only, as firmware 1.1 does.
+#[derive(Clone)]
+struct Keys {
+    present: Option<SigningKey>,
+    sign: SigningKey,
+    token: Option<String>,
+}
+
+/// Answers like the firmware does. Returns when the hub hangs up or an update "restarts" it.
+async fn display(addr: &str, keys: Keys, state: Arc<Mutex<Value>>, seen: Arc<Mutex<Vec<String>>>) {
+    let mut req = format!("ws://{addr}/device/ws").into_client_request().unwrap();
+    req.headers_mut().insert("X-CYDM-Id", ID.parse().unwrap());
+    if let Some(k) = &keys.present {
+        req.headers_mut().insert("X-CYDM-Key", public(k).parse().unwrap());
+    }
+    if let Some(t) = &keys.token {
+        req.headers_mut().insert("X-CYDM-Token", t.parse().unwrap());
+    }
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    while let Some(Ok(m)) = ws.next().await {
+        let Message::Binary(b) = m else { continue };
+        let cut = b.iter().position(|&c| c == b'\n').unwrap();
+        let q: Value = serde_json::from_slice(&b[..cut]).unwrap();
+        let body = String::from_utf8_lossy(&b[cut + 1..]).into_owned();
+        if let Some(nonce) = q["nonce"].as_str() {
+            let sig: Signature = keys.sign.sign(format!("CYDM-HUB-1\n{ID}\n{nonce}").as_bytes());
+            let name = state.lock().unwrap()["device"]["name"].clone();
+            ws.send(Message::Ping(Default::default())).await.unwrap(); // as the firmware does when it reconnects
+            ws.send(Message::Text(json!({"proof": store::hex(&sig.to_bytes()), "name": name}).to_string().into())).await.unwrap();
+            let code = store::sha256(format!("{}{nonce}", public(keys.present.as_ref().unwrap())).as_bytes())[..6].to_uppercase();
+            seen.lock().unwrap().push(format!("code {code}"));
+            continue;
+        }
+        if let Some(h) = q["hello"].as_str() {
+            seen.lock().unwrap().push(format!("hello {h}"));
+            continue;
+        }
+        let what = format!("{} {} {}", q["method"].as_str().unwrap(), q["path"].as_str().unwrap(), q["query"].as_str().unwrap());
+        let mut restart = false;
+        let (status, answer) = match what.as_str() {
+            w if w.starts_with("GET /api/state") => {
+                let mut s = state.lock().unwrap().clone();
+                if !s["plugins_rev"].is_null() && w.ends_with(&format!("plugins={}", s["plugins_rev"].as_str().unwrap())) {
+                    s.as_object_mut().unwrap().remove("plugins");
+                }
+                (200, s.to_string())
+            }
+            "POST /api/device " => {
+                state.lock().unwrap()["device"]["name"] = serde_json::from_str::<Value>(&body).unwrap()["name"].clone();
+                (200, "ok".into())
+            }
+            w if w.starts_with("GET /api/log") => (200, json!({"next": 1, "lines": ["<b>booted</b>"]}).to_string()),
+            w if w.starts_with("POST /api/plugin id=big&at=") => {
+                let mut s = state.lock().unwrap();
+                let have = s["staged"].as_str().unwrap_or("").to_owned();
+                assert!(w.ends_with(&format!("at={}", have.len())) && body.len() <= 8192);
+                s["staged"] = (have + &body).into();
+                (200, "ok".into())
+            }
+            w if w.starts_with("POST /api/plugin id=big&size=") => {
+                let mut s = state.lock().unwrap();
+                let all = s["staged"].take().as_str().unwrap_or("").to_owned();
+                assert!(w.ends_with(&format!("size={}", all.len())));
+                s["plugins"].as_array_mut().unwrap().push(json!({"id":"big","hash":store::sha256(all.as_bytes()),"name":"Big","error":""}));
+                s["plugins_rev"] = "big".into();
+                (200, "ok".into())
+            }
+            "POST /api/plugin id=bad" => (400, "bad:1: syntax error".into()),
+            "POST /api/plugin id=ping" => {
+                let schema = json!([{"key":"host","label":"Host","type":"text","default":"1.1.1.1"},{"key":"tok","label":"Token","type":"secret","default":""}]);
+                state.lock().unwrap()["plugins"] = json!([{"id":"ping","hash":store::sha256(body.as_bytes()),"name":"Ping","version":"1","description":"","error":"","settings":schema,"values":{},"secrets":[]}]);
+                (200, "ok".into())
+            }
+            "DELETE /api/plugin id=ping" => {
+                state.lock().unwrap()["plugins"] = json!([]);
+                (200, "ok".into())
+            }
+            "GET /api/screen.bmp " => (200, "BM....\u{7}\0\0\0picture".into()),
+            "GET /api/screen.bmp have=7" => (200, String::new()),
+            "POST /api/pull " => {
+                restart = true;
+                (200, "ok".into())
+            }
+            _ => (200, "ok".into()),
+        };
+        if q["method"] != "GET" {
+            seen.lock().unwrap().push(format!("{what} {body}"));
+        }
+        ws.send(Message::Text(
+            json!({"id": q["id"], "status": status, "type": if what.contains(".bmp") { "image/bmp" } else { "x" }}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+        ws.send(Message::Binary(answer.into_bytes().into())).await.unwrap();
+        ws.send(Message::Text(json!({"id": q["id"], "end": true}).to_string().into())).await.unwrap();
+        if restart {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_display_from_first_contact_to_firmware_update() {
+    let hub = Hub::start().await;
+    let state = Arc::new(Mutex::new(
+        json!({"version":"1.0.0","uptime":100,"active":"","device":{"name":"<i>Kitchen</i>","width":320,"height":240},"plugins":[]}),
+    ));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let has = |s: &str| seen.lock().unwrap().iter().any(|l| l.contains(s));
+    let connect = |keys: Keys| {
+        let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+        tokio::spawn(async move { display(&a, keys, s, l).await })
+    };
+    let own = Keys { present: Some(key(1)), sign: key(1), token: None };
+
+    // Nothing without a login, and nothing for a display nobody approved
+    assert_eq!(hub.http("GET", "/", "", b"").await.0, 303);
+    assert_eq!(hub.http("GET", "/plugins", "Authorization: Bearer wrong\r\n", b"").await.0, 401);
+    connect(Keys { sign: key(2), ..own.clone() }).await.unwrap();
+    assert!(hub.app.pending.lock().unwrap().is_empty(), "a key somebody else owns is not even offered for approval");
+    connect(own.clone());
+    until("pending", || !hub.app.pending.lock().unwrap().is_empty()).await;
+    let code = hub.app.pending.lock().unwrap()[ID].code.clone();
+    assert!(has(&format!("code {code}")), "both sides show the same code");
+    assert!(hub.admin("/", "GET").await.contains(&code));
+    assert!(hub.app.live(ID).is_none());
+    let (_, r) = hub
+        .http(
+            "POST",
+            &format!("/approve/{ID}"),
+            "Authorization: Bearer secret\r\nContent-Type: application/x-www-form-urlencoded\r\n",
+            b"code=000000",
+        )
+        .await;
+    assert!(r.contains("?err="), "a stale code must not approve");
+    hub.admin(&format!("/approve/{ID}"), &format!("code={code}&name=%3Ci%3EHall")).await;
+    until("state", || hub.app.data.lock().unwrap().devices.get(ID).is_some_and(|d| d.state["version"] == "1.0.0")).await;
+
+    // Names and logs come from displays and are escaped
+    until("name", || has(r#"POST /api/device  {"name":"<i>Hall"}"#)).await;
+    let page = hub.admin(&format!("/d/{ID}"), "GET").await;
+    assert!(page.contains("&lt;i&gt;Hall") && !page.contains("<i>Hall"));
+    until("log", || !hub.app.live(ID).unwrap().log.lock().unwrap().is_empty()).await;
+    assert!(hub.admin(&format!("/d/{ID}/log"), "GET").await.contains("&lt;b&gt;booted"));
+
+    // An unchanged picture is sent to the browser again without fetching it from the display
+    for _ in 0..2 {
+        assert!(hub.admin(&format!("/d/{ID}/screen.bmp"), "GET").await.ends_with("picture"));
+    }
+
+    // Library to display, including a plugin the display refuses
+    hub.admin("/plugins/save", "id=ping&source=return+1").await;
+    hub.admin("/plugins/save", "id=bad&source=oops").await;
+    hub.admin("/plugins/bad/devices", &format!("device={ID}")).await;
+    hub.admin("/plugins/ping/devices", &format!("device={ID}")).await;
+    until("plugin", || has("POST /api/plugin id=ping return 1")).await;
+    until("refusal", || hub.app.live(ID).unwrap().errors.lock().unwrap().contains_key("bad")).await;
+    until("details", || hub.app.data.lock().unwrap().describe("ping").is_some()).await;
+    hub.admin("/plugins/ping/settings", "host=9.9.9.9&tok=hush").await;
+    until("settings", || has(r#"POST /api/settings id=ping {"host":"9.9.9.9","tok":"hush"}"#)).await;
+    assert!(!hub.admin("/plugins/ping", "GET").await.contains("hush"), "secrets never reach the browser");
+    let refused = seen.lock().unwrap().iter().filter(|l| l.contains("id=bad")).count();
+    assert_eq!(refused, 1, "a refused plugin is not sent again and again");
+
+    // Another key for the same ID waits for approval and does not disturb the real one
+    connect(Keys { present: Some(key(3)), sign: key(3), token: None });
+    until("impostor", || !hub.app.pending.lock().unwrap().is_empty()).await;
+    assert!(hub.admin("/", "GET").await.contains("different key") && hub.app.live(ID).is_some());
+
+    // Firmware: done once the new version has been up long enough
+    let mut bin = vec![0u8; 64];
+    bin[0] = 0xE9;
+    bin.extend_from_slice(b"CYDM-FIRMWARE-VERSION=2.0.0;");
+    let sha = store::sha256(&bin);
+    let mut form = b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f.bin\"\r\n\r\n".to_vec();
+    form.extend_from_slice(&bin);
+    form.extend_from_slice(b"\r\n--B--\r\n");
+    let (_, r) =
+        hub.http("POST", "/firmware", "Authorization: Bearer secret\r\nContent-Type: multipart/form-data; boundary=B\r\n", &form).await;
+    assert!(r.contains("?ok="), "{r}");
+    let get = async |path: &str| hub.http("GET", &format!("/device/firmware/{path}"), "", b"").await.0;
+    assert_eq!((get(&sha).await, get("..%2Fhub.json").await), (200, 404));
+    let rest = async |range: &str| hub.http("GET", &format!("/device/firmware/{sha}"), &format!("Range: bytes={range}\r\n"), b"").await;
+    let (code, r) = rest("80-").await;
+    assert!(code == 206 && r.contains("content-range: bytes 80-91/92") && r.ends_with("\r\n\r\nRSION=2.0.0;"), "{r}");
+    assert_eq!(rest("92-").await.0, 416);
+    hub.admin(&format!("/firmware/{sha}/install"), &format!("device={ID}")).await;
+    until("pull", || has(&format!("/device/firmware/{sha}"))).await;
+    until("restart", || hub.app.live(ID).is_none()).await;
+    let old = connect(own.clone());
+    until("short return of the old version", || hub.app.live(ID).is_some()).await;
+    sleep(Duration::from_millis(2500)).await;
+    old.abort();
+    until("actual restart", || hub.app.live(ID).is_none()).await;
+    state.lock().unwrap()["version"] = "2.0.0".into();
+    connect(own.clone());
+    until("rollout", || !hub.app.rollout.lock().unwrap().as_ref().unwrap().running).await;
+    assert!(hub.admin("/firmware", "GET").await.contains("Done"));
+
+    // Taken out of the library: gone from the display too, and all of it survives a restart
+    hub.admin("/plugins/ping/delete", "").await;
+    until("removal", || has("DELETE /api/plugin id=ping")).await;
+    let again = store::Data::load(&hub.app.dir).unwrap();
+    assert!(again.devices.contains_key(ID) && again.plugins.contains_key("bad") && !again.plugins.contains_key("ping"));
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_display_moves_from_token_to_key_and_can_be_named_offline() {
+    let hub = Hub::start().await;
+    let state = Arc::new(Mutex::new(
+        json!({"version":"1.1.3","uptime":30,"device":{"name":"Old"},"plugins_rev":"7","plugins":[{"id":"ping","hash":""}]}),
+    ));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let token = "a".repeat(64);
+    let device = store::Device { token_hash: store::sha256(token.as_bytes()), ..Default::default() };
+    hub.app.change(|d| d.devices.insert(ID.into(), device)).unwrap();
+    hub.admin(&format!("/d/{ID}/name"), "name=Desk").await;
+    assert!(hub.admin("/", "GET").await.contains("Desk"));
+
+    let connect = |keys: Keys| {
+        let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+        tokio::spawn(async move { display(&a, keys, s, l).await })
+    };
+    let stored = |f: fn(&store::Device) -> bool| f(&hub.app.data.lock().unwrap().devices[ID]);
+    let old = Keys { present: None, sign: key(1), token: Some(token.clone()) };
+    let first = connect(old.clone());
+    until("name", || state.lock().unwrap()["device"]["name"] == "Desk" && stored(|d| d.rename.is_none())).await;
+    first.abort();
+
+    // The new firmware brings a key. Until it is confirmed, a rollback to the token must still work.
+    let new = Keys { present: Some(key(1)), ..old.clone() };
+    let second = connect(new.clone());
+    until("key", || stored(|d| !d.key.is_empty() && !d.token_hash.is_empty())).await;
+    second.abort();
+    until("gone", || hub.app.live(ID).is_none()).await;
+    state.lock().unwrap()["uptime"] = 500.into();
+    connect(new);
+    until("token forgotten", || stored(|d| d.token_hash.is_empty())).await;
+    // The second answer left the plugins out, because their revision was known.
+    fleet::refresh(&hub.app, ID, &hub.app.live(ID).unwrap()).await.unwrap();
+    assert!(stored(|d| d.plugin("ping").is_some()));
+
+    // From now on the token is worth nothing.
+    connect(old).await.unwrap();
+    assert!(hub.app.pending.lock().unwrap().is_empty() && hub.app.live(ID).is_some());
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_login_survives_a_restart_but_not_a_new_password() {
+    let hub = Hub::start().await;
+    let (code, r) = hub.http("POST", "/login", "Content-Type: application/x-www-form-urlencoded\r\n", b"password=secret").await;
+    assert_eq!(code, 303);
+    let cookie = r.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap();
+    let cookie = format!("Cookie: {cookie}\r\n");
+    assert_eq!(hub.http("GET", "/", &cookie, b"").await.0, 200);
+    let open = async |password: &str| {
+        let app = App::new(hub.app.dir.clone(), password.into()).unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let again = Hub { addr: l.local_addr().unwrap().to_string(), app: app.clone() };
+        tokio::spawn(web::serve(l, app));
+        again.http("GET", "/", &cookie, b"").await.0
+    };
+    assert_eq!((open("secret").await, open("changed").await), (200, 303));
+    hub.http("POST", "/logout", &cookie, b"").await;
+    assert_eq!((hub.http("GET", "/", &cookie, b"").await.0, open("secret").await), (303, 303));
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn schedules_rotation_and_events() {
+    let hub = Hub::start().await;
+    let plugin = |id: &str, error: &str| json!({"id": id, "name": id, "error": error, "settings": []});
+    let state =
+        Arc::new(Mutex::new(json!({"version": "1.3.4", "uptime": 5000, "restart": "power on", "active": "", "rssi": -60, "heap": 100000,
+        "device": {"name": "Desk", "tz": "UTC0"}, "plugins_rev": "1", "plugins": [plugin("a", ""), plugin("b", "")]})));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let count = |s: &str| seen.lock().unwrap().iter().filter(|l| l.contains(s)).count();
+    let k = key(1);
+    let device = store::Device { key: public(&k), ..Default::default() };
+    hub.app.change(|d| d.devices.insert(ID.into(), device)).unwrap();
+    let connect = || {
+        let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+        let keys = Keys { present: Some(k.clone()), sign: k.clone(), token: None };
+        tokio::spawn(async move { display(&a, keys, s, l).await })
+    };
+    let first = connect();
+    until("state", || hub.app.data.lock().unwrap().devices[ID].plugin("b").is_some()).await;
+    let refresh = async || fleet::refresh(&hub.app, ID, &hub.app.live(ID).unwrap()).await.unwrap();
+    let events = || hub.app.data.lock().unwrap().events.iter().map(|e| (e.bad, e.text.clone())).collect::<Vec<_>>();
+
+    // Rotation: starts with the first, goes on when the time is over, waits while something else is shown
+    hub.admin(&format!("/d/{ID}/rotation"), "plugin=a&plugin=b&minutes=2").await;
+    assert_eq!(count("POST /api/run id=a"), 1);
+    let t = store::now();
+    state.lock().unwrap()["active"] = "a".into();
+    refresh().await;
+    clock::tick(&hub.app, t, true);
+    clock::tick(&hub.app, t + 119, true);
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(count("POST /api/run id=b"), 0);
+    clock::tick(&hub.app, t + 120, true);
+    until("next plugin", || count("POST /api/run id=b") == 1).await;
+    state.lock().unwrap()["active"] = "other".into();
+    refresh().await;
+    clock::tick(&hub.app, t + 500, true);
+    clock::tick(&hub.app, t + 1000, true);
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(count("POST /api/run"), 2);
+    assert!(hub.admin(&format!("/d/{ID}"), "GET").await.contains("Last 24 hours"));
+
+    // A schedule for the next minute, carried out once
+    let due = (t / 60 + 1) * 60;
+    let time = format!("{:02}%3A{:02}", due / 3600 % 24, due / 60 % 60);
+    let days = (0..7).map(|d| format!("&day={d}")).collect::<String>();
+    hub.admin("/schedules", &format!("time={time}&action=brightness&brightness=20&device={ID}{days}")).await;
+    assert!(hub.admin("/schedules", "GET").await.contains("Brightness 20 %"));
+    clock::tick(&hub.app, due, true);
+    clock::tick(&hub.app, due + 5, true);
+    until("brightness", || count(r#"POST /api/device  {"brightness":51}"#) == 1).await;
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(count("brightness"), 1);
+
+    // The plugin to start with is offered once the firmware knows about it, also when it is missing at the moment
+    let page = async || hub.admin(&format!("/d/{ID}"), "GET").await;
+    assert!(!page().await.contains("Start with"));
+    for (auto, shown) in [("b", r#"<option value="b" selected>b<"#), ("gone", r#"<option value="gone" selected>gone (missing)<"#)] {
+        state.lock().unwrap()["device"]["autostart"] = auto.into();
+        refresh().await;
+        assert!(page().await.contains(shown));
+    }
+    hub.admin(&format!("/d/{ID}/device"), "autostart=a&brightness=99&tz=UTC0").await;
+    assert_eq!(count(r#""autostart":"a""#), 1);
+
+    // A large plugin goes to a display as soon as that has a card, and then in parts
+    let big = format!("return {{}} --{}", "x".repeat(40_000));
+    hub.admin("/plugins/save", &format!("id=big&source={}", big.replace(' ', "+").replace('{', "%7B").replace('}', "%7D"))).await;
+    hub.admin("/plugins/big/devices", &format!("device={ID}")).await;
+    let refused = || hub.app.live(ID).unwrap().errors.lock().unwrap().get("big").is_some_and(|e| e.1.contains("SD card"));
+    until("too large", refused).await;
+    state.lock().unwrap()["storage"] = json!({"card_mb": 30000, "limit": 131072});
+    refresh().await;
+    hub.app.wake_all();
+    until("in parts", || hub.app.data.lock().unwrap().devices[ID].plugin("big").is_some()).await;
+    assert!(!refused() && hub.admin(&format!("/d/{ID}"), "GET").await.contains("SD card, 29.3 GB"));
+    hub.admin("/plugins/big/devices", "").await;
+
+    // An error is noted once, a crash too, and going away only after a while
+    state.lock().unwrap()["plugins"] = json!([plugin("a", "oops"), plugin("b", "")]);
+    state.lock().unwrap()["plugins_rev"] = "2".into();
+    refresh().await;
+    refresh().await;
+    assert_eq!(events(), [(true, "a stopped: oops".to_owned())]);
+    state.lock().unwrap()["uptime"] = 3.into();
+    state.lock().unwrap()["restart"] = "crash".into();
+    refresh().await;
+    refresh().await;
+    assert_eq!(events()[1..], [(true, "Restarted: crash".to_owned())]);
+    first.abort();
+    until("gone", || hub.app.live(ID).is_none()).await;
+    clock::tick(&hub.app, store::now() + 60, true);
+    clock::tick(&hub.app, store::now() + 200, false);
+    assert_eq!(events().len(), 2, "a short absence, or one right after the hub started, is not news");
+    clock::tick(&hub.app, store::now() + 200, true);
+    clock::tick(&hub.app, store::now() + 300, true);
+    connect();
+    until("back", || hub.app.live(ID).is_some()).await;
+    clock::tick(&hub.app, store::now() + 300, true);
+    let last: Vec<String> = events()[2..].iter().map(|e| e.1.clone()).collect();
+    assert_eq!(last, ["Went offline", "Back online after 5 min"]);
+    assert!(hub.admin("/activity", "GET").await.contains("Restarted: crash"));
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn lists_can_be_searched() {
+    let hub = Hub::start().await;
+    let device = |name: &str, plugin: &str| {
+        let state = json!({"device": {"name": name}, "plugins": [{"id": plugin, "hash": store::sha256(b"return 1"), "name": plugin, "description": "Shows <things>", "error": "", "settings": []}]});
+        store::Device { state, installed: [(plugin.to_owned(), 0)].into(), ..Default::default() }
+    };
+    let event = |bad, text: &str| store::Event { at: store::now(), device: ID.into(), bad, text: text.into() };
+    hub.app
+        .change(|d| {
+            d.devices.insert(ID.into(), device("Kitchen", "ping"));
+            d.devices.insert("5c013b000002".into(), device("Desk", "weather"));
+            d.events.extend([event(true, "Restarted: crash"), event(false, "Updated to 2.0.0")]);
+        })
+        .unwrap();
+    hub.admin("/plugins/save", "id=ping&source=return+1").await;
+    hub.admin("/plugins/save", "id=weather&source=return+1").await;
+    hub.admin("/schedules", &format!("time=07%3A05&action=restart&day=0&device={ID}")).await;
+    hub.admin("/schedules", "time=22%3A00&action=home&day=1&device=5c013b000002").await;
+
+    // Page, what it lists, what it leaves out. The menu names every display, so rows are told apart by their markup.
+    for (path, yes, no) in [
+        ("/?q=PING+kit", "<td><a href=\"/d/5c013b000001\"", "<td><a href=\"/d/5c013b000002\""),
+        ("/plugins?q=desk+shows", "href=\"/plugins/weather\"", "href=\"/plugins/ping\""),
+        ("/schedules?q=mon+07%3A05", "07:05 Restart", "22:00 Show"),
+        ("/activity?q=kitchen+updated", "Updated to 2.0.0", "Restarted: crash"),
+        ("/activity?q=&bad=1", "Restarted: crash", "Updated to 2.0.0"),
+        ("/activity?q=desk&bad=1", "No events match", "Restarted: crash"),
+        (&format!("/d/{ID}?q=things"), "Shows &lt;things&gt;", "No plugins match"),
+        ("/plugins?q=%3Cb%3Enone", "No plugins match &quot;&lt;b&gt;none&quot;", "href=\"/plugins/ping\""),
+    ] {
+        let page = hub.admin(path, "GET").await;
+        assert!(page.contains(yes) && !page.contains(no), "{path}: {page}");
+    }
+    let refreshes = async |path: &str| hub.admin(path, "GET").await.contains("http-equiv=\"refresh\"");
+    assert!(refreshes("/").await && refreshes("/activity").await);
+    assert!(!refreshes("/?q=").await && !refreshes("/activity?q=").await, "would empty the field while typing");
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}

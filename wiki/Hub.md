@@ -1,0 +1,67 @@
+# Hub
+
+Monitors, updates and manages CYD-M displays (firmware 1.1.0 or newer). The displays connect to the hub, so they need no fixed address.
+
+## Start
+
+```sh
+docker run -d --name cydm-hub --restart unless-stopped -p 8080:8080 -v cydm-hub:/data ghcr.io/rayvenclaw/cyd-m-hub
+docker logs cydm-hub        # shows the generated password, on the first start only
+docker cp cydm-hub:/data/password - | tar -xO    # any time later
+```
+
+From source, in `hub/`: `docker compose up -d`. The published image is for x86-64 only; elsewhere, build it.
+
+Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Everything is stored in the volume; it contains plugin passwords and tokens, so protect its backups.
+
+## Add a display
+
+1. Under Settings on the display, "Set hub address": `COMPUTER-IP:8080`. Also possible in its web GUI, or over serial with `hub <url>`.
+2. In the hub, compare the code with the one on the display, give it a name and approve.
+
+## What it does
+
+| Page | |
+|---|---|
+| Displays | Status of all; per display: live screen with taps, log, signal and memory of the last 24 hours, plugins and their settings, rotation, display settings, restart |
+| Plugins | A library, with everything in `plugins` from the start. Assigned displays get every change within seconds, offline ones when they return |
+| Schedules | Show a plugin, set the brightness or restart, at a time of day on chosen weekdays and displays |
+| Activity | The last 500 restarts, updates, errors and lost connections |
+| Firmware | Upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
+
+- Search finds entries with all the words, in any order, also `offline` or `plugin error` on Displays. Displays and Activity do not refresh while searching.
+- The image contains `plugins/*.lua`. A newer one (`docker pull`, or `docker compose up -d --build`) adds new ones and updates the others, also on the displays they are assigned to. Plugins you changed, deleted or had uploaded in another version stay as they are.
+- Without Compose, in the main folder: `docker build --build-context repo=. -t cydm-hub hub`
+- The library wins: an assigned plugin that is edited on the display is replaced again.
+- Shared settings are sent once per save. Changing them on one display afterwards works until the next save.
+- Plugins of 32 to 128 KB need a display with an SD card and firmware 1.4; others show why it is missing.
+- A plugin's name and settings form come from a display that has installed it; the hub does not run Lua.
+- "Different key" on an approval means the display's flash was erased. If it was not, do not approve it.
+- Schedules use the time zone set on each display. One that is offline catches up if it returns within ten minutes.
+- Rotation switches plugins every few minutes and waits while something outside its list is on screen.
+- An absence counts as "offline" after 90 seconds, so restarts and updates do not fill the activity list.
+- The 24-hour graphs are kept in memory: a hub restart empties them.
+- An interrupted firmware download goes on where it stopped (firmware 1.3.4 or newer).
+- A name given to an offline display is applied when it returns.
+
+## Security
+
+- Plain HTTP: use it on a trusted network, or put a reverse proxy with TLS in front that forwards WebSockets and the `Host` header. Displays then need the `https://` address and accept Let's Encrypt and Google Trust Services certificates only.
+- An `https://` hub connection leaves too little memory for a second encrypted one, so plugins that fetch `https://` addresses usually fail. Prefer `http://` if you use such plugins.
+- Each display (firmware 1.2.0 or newer) creates a P-256 key pair and signs a fresh challenge at every connection. The hub stores only the public key.
+- The private key is not encrypted in the display's flash: whoever holds the display can copy it.
+- 1.1.x displays log in with their old token and switch to a key when updated. After two minutes on 1.2.0 the token is void, so a later downgrade to 1.1.x needs removing and adding the display again.
+- An approved display is fully controlled by the hub, including the plugins it runs.
+
+## Scripts
+
+The password also works as a bearer token:
+
+```sh
+curl -H "Authorization: Bearer $HUB_PASSWORD" -F file=@.pio/build/cyd/firmware.bin http://localhost:8080/firmware
+curl -H "Authorization: Bearer $HUB_PASSWORD" -F file=@plugins/ping.lua http://localhost:8080/plugins
+```
+
+## License
+
+GPL-3.0-only: [LICENSE](../LICENSE). Works of others: [hub/THIRD-PARTY.txt](../hub/THIRD-PARTY.txt). The image has both in `/usr/share/doc/cydm-hub`.

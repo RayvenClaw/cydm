@@ -1,0 +1,18 @@
+Additional permission under GNU GPL version 3 section 7
+
+If you modify the CYD-M firmware, or any covered work, by linking or combining
+it with
+
+  (a) the libraries that Espressif Systems distributes only in binary form for
+      its chips, as part of ESP-IDF or the Arduino core for the ESP32 (among
+      them libphy, librtc, libpp, libnet80211, libcore, libcoexist and
+      libsmartconfig), or modified versions of them, or
+  (b) fonts under the SIL Open Font License 1.1,
+
+containing parts covered by the terms of their licenses, the licensors of this
+Program grant you additional permission to convey the resulting work. The
+Corresponding Source for a non-source form of such a combination need not
+include source code for the libraries under (a).
+
+This permission applies to the files whose header refers to this file. As
+section 7 of the GPL says, you may remove it from your own copies.

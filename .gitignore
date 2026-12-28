@@ -1,0 +1,8 @@
+.pio/
+backup/
+__pycache__/
+.ruff_cache/
+target/
+dist/
+.env
+web/index.html.gz

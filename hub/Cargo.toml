@@ -1,0 +1,31 @@
+# Copyright (C) 2026 RayvenClaw
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "cydm-hub"
+version = "1.4.2"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/RayvenClaw/cydm"
+publish = false
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws", "multipart"] }
+futures-util = { version = "0.3.34", default-features = false }
+maud = { version = "0.28.0", features = ["axum"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+subtle = "2.6.1"
+tokio = { version = "1.55.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.30.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# A panic leaves its locks unusable, so the hub would look alive and do nothing. Docker starts it again instead.
+panic = "abort"
