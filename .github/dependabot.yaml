@@ -4,7 +4,7 @@
 # included. Security updates do not wait for the week or the cooldown, and may come on their own.
 #
 # Before merging it, build and test as in wiki/Development.md. When crates changed, also run
-# licenses/generate.py and commit the result: hub/THIRD-PARTY.txt names every crate with its version.
+# licenses/generate.py hub and commit the result: hub/THIRD-PARTY.txt names every crate with its version.
 #
 # Left out, because Dependabot does not read them: the platform and the libraries in platformio.ini,
 # and the PlatformIO version in the workflow. They are raised by hand. The compose files only use

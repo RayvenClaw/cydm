@@ -7,7 +7,7 @@ Copyright (C) 2026 RayvenClaw. GNU General Public License, version 3 only: [LICE
 
 ## Passing on a firmware
 
-- Together with `LICENSE`, `LICENSE-EXCEPTION`, `THIRD-PARTY.txt` and the source of exactly that version. A release has all of them; `cyd-m-VERSION-source.tar.xz` includes the libraries.
+- Together with `LICENSE`, `LICENSE-EXCEPTION`, `THIRD-PARTY.txt` and the source of exactly that version. A release has all of them; `cyd-m-VERSION-source.tar.xz` includes the libraries, `cyd-m-VERSION-esp32-source.tar.xz` the Arduino core, ESP-IDF, ESP Insights and esp_littlefs.
 - Changed it? Say so and when, keep the notices, and publish your source under the same license.
 - Selling displays with CYD-M on them is allowed under the same terms. Buyers must be able to install their own version, which an unlocked ESP32 lets them do.
 

@@ -48,6 +48,11 @@ jobs:
       - name: tests
         run: cargo test --locked
         working-directory: hub
+      # The image carries this list, so an outdated one keeps it from being published.
+      - name: Check that the license notices are complete
+        run: |
+          python3 licenses/generate.py hub
+          git diff --exit-code -- hub/THIRD-PARTY.txt
 
   # Nothing leaves GitHub here: the image waits as an artifact of this run until `publish` may have it.
   image:
