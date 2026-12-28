@@ -2,6 +2,10 @@
 
 Monitors, updates and manages CYD-M displays (firmware 1.1.0 or newer). The displays connect to the hub, so they need no fixed address.
 
+It is optional: a single display is managed in its own [web GUI](Getting-Started.md#the-web-gui). The hub is worth it for several, and they go on working while it is off.
+
+![Displays page: one waiting for approval, four online, one offline](images/hub-displays.png)
+
 ## Start
 
 In a new folder:
@@ -38,6 +42,8 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 1. Under Settings on the display, "Set hub address": `COMPUTER-IP:8080`. Also possible in its web GUI, or over serial with `hub <url>`.
 2. In the hub, compare the code with the one on the display, give it a name and approve.
 
+<img src="images/display-settings.png" width="360" alt="Settings on the display: Hub: Waiting for approval, with the code">
+
 ## What it does
 
 | Page | |
@@ -63,6 +69,28 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 - The 24-hour graphs are kept in memory: a hub restart empties them.
 - An interrupted firmware download goes on where it stopped (firmware 1.3.4 or newer).
 - A name given to an offline display is applied when it returns.
+
+## Pictures
+
+One display, with its live screen:
+
+![Page of one display](images/hub-display.png)
+
+The plugin library:
+
+![Plugins page](images/hub-plugins.png)
+
+One plugin, with the displays that have it, the settings they share and its source:
+
+![Page of the Home Assistant plugin](images/hub-plugin.png)
+
+Schedules:
+
+![Schedules page](images/hub-schedules.png)
+
+Activity:
+
+![Activity page](images/hub-activity.png)
 
 ## Security
 
