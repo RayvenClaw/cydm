@@ -4,7 +4,7 @@
 
 use crate::fleet::{self, Live};
 use crate::store::{self, Action, Firmware, Rotation, Schedule, now, sha256, valid_plugin_id};
-use crate::{App, clock, live, pages};
+use crate::{App, clock, github, live, pages};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Form, Multipart, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -29,6 +29,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/", get(fleet_page))
         .route("/live", get(live_socket))
         .route("/approve/{id}", post(approve))
+        .route("/together", post(together))
         .route("/d/{id}", get(device_page))
         .route("/d/{id}/live", get(live_page).post(tap))
         .route("/d/{id}/log", get(log_page))
@@ -41,6 +42,8 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/d/{id}/forget", post(forget))
         .route("/d/{id}/firmware", post(upload_to_device))
         .route("/d/{id}/update", post(update_device))
+        .route("/d/{id}/latest", post(latest_to_device))
+        .route("/d/{id}/brightness", post(brightness))
         .route("/d/{id}/plugins", post(upload_plugins_to_device))
         .route("/d/{id}/install", post(install_plugin))
         .route("/d/{id}/uninstall", post(uninstall_plugin))
@@ -60,6 +63,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/schedules/{id}/delete", post(delete_schedule))
         .route("/activity", get(activity_page))
         .route("/firmware", get(firmware_page).post(upload_firmware))
+        .route("/firmware/latest", post(latest_firmware))
         .route("/firmware/{sha}/install", post(install_firmware))
         .route("/firmware/{sha}/delete", post(delete_firmware))
         .route("/logout", post(logout))
@@ -180,7 +184,7 @@ async fn live_socket(State(app): Hub, h: HeaderMap, ws: WebSocketUpgrade) -> Res
         return (StatusCode::FORBIDDEN, "This page is from another site").into_response();
     }
     let key = session(&h).map(|s| session_key(&app, s)).filter(|k| valid_session(&app, k));
-    ws.max_message_size(4096).on_upgrade(move |s| live::serve(app, s, key))
+    ws.max_message_size(64 * 1024).on_upgrade(move |s| live::serve(app, s, key))
 }
 
 // ---- displays calling in
@@ -224,13 +228,14 @@ type Outcome = Result<String, String>;
 
 /// Back to a page, with the result shown at its top.
 fn back(to: &str, outcome: Outcome) -> Response {
+    let mark = if to.contains('?') { '&' } else { '?' };
     let (key, text) = match &outcome {
         Ok(t) => ("ok", t),
         Err(t) => ("err", t),
     };
     let text: String =
         text.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-    Redirect::to(&format!("{to}?{key}={text}")).into_response()
+    Redirect::to(&format!("{to}{mark}{key}={text}")).into_response()
 }
 
 fn online(app: &App, id: &str) -> Result<Arc<Live>, String> {
@@ -294,7 +299,7 @@ async fn log_page(State(app): Hub, Path(id): Path<String>) -> Html<String> {
 
 async fn screen(State(app): Hub, Path(id): Path<String>) -> Response {
     let Some(l) = app.live(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    match l.screen().await {
+    match l.screen_within(Duration::from_secs(2)).await {
         Some(bmp) => ([(header::CONTENT_TYPE, "image/bmp")], bmp).into_response(),
         None => StatusCode::BAD_GATEWAY.into_response(),
     }
@@ -324,9 +329,21 @@ async fn run_plugin(State(app): Hub, Path(id): Path<String>, Form(f): Fields) ->
 async fn device_settings(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
     let int = |k| field(&f, k).parse::<u32>().unwrap_or(0);
     let on = |k| !field(&f, k).is_empty();
-    let body = json!({"tz": field(&f, "tz"), "autostart": field(&f, "autostart"), "brightness": int("brightness"), "dim": int("dim"), "flip": on("flip"), "invert": on("invert")});
+    let mut body =
+        json!({"tz": field(&f, "tz"), "autostart": field(&f, "autostart"), "dim": int("dim"), "flip": on("flip"), "invert": on("invert")});
+    if !field(&f, "brightness").is_empty() {
+        body["brightness"] = int("brightness").into();
+    }
     let r = async { online(&app, &id)?.order("POST", "/api/device", "", body.to_string()).await };
     back(&format!("/d/{id}"), r.await.map(|_| "Display settings saved".into()))
+}
+
+async fn brightness(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
+    let r = async {
+        let b = field(&f, "brightness").parse::<u8>().map_err(|_| "Choose a brightness")?;
+        clock::perform(&app, &id, &*online(&app, &id)?, &Action::Brightness(b)).await
+    };
+    back(&format!("/d/{id}"), r.await.map(|_| "Brightness changed".into()))
 }
 
 /// Kept until the display is reachable, so an offline one can be named too.
@@ -464,6 +481,25 @@ async fn update_device(State(app): Hub, Path(id): Path<String>, Form(f): Fields)
     back(&format!("/d/{id}"), start_update(&app, &id, field(&f, "sha")))
 }
 
+async fn latest_to_device(State(app): Hub, Path(id): Path<String>) -> Response {
+    let r = async {
+        online(&app, &id)?;
+        let (sha, version) = fetch_firmware(&app).await?;
+        let has = app
+            .data
+            .lock()
+            .unwrap()
+            .devices
+            .get(&id)
+            .is_some_and(|d| store::is_older(&version, d.state["version"].as_str().unwrap_or_default()));
+        if has {
+            return Err(format!("The newest release is {version}, older than what this display has"));
+        }
+        start_update(&app, &id, &sha)
+    };
+    back(&format!("/d/{id}"), r.await)
+}
+
 async fn upload_to_device(State(app): Hub, Path(id): Path<String>, form: Multipart) -> Response {
     let r = async { start_update(&app, &id, &receive_firmware(&app, form).await?.0) };
     back(&format!("/d/{id}"), r.await)
@@ -545,18 +581,61 @@ async fn unshare(State(app): Hub, Path(id): Path<String>) -> Response {
     back(&format!("/plugins/{id}"), r.map(|_| "Each display now keeps its own settings".into()))
 }
 
-async fn show_everywhere(State(app): Hub, Path(id): Path<String>) -> Response {
+/// On the display in the form, or on all that have it.
+async fn show_everywhere(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
+    let only = field(&f, "device");
     let ids: Vec<String> = {
         let d = app.data.lock().unwrap();
-        d.devices.iter().filter(|(_, v)| v.plugin(&id).is_some()).map(|(k, _)| k.clone()).collect()
+        d.devices.iter().filter(|(k, v)| v.plugin(&id).is_some() && (only.is_empty() || only == *k)).map(|(k, _)| k.clone()).collect()
     };
-    let mut shown = 0;
+    let (done, total) = perform_on(&app, ids, &Action::Show(id.clone())).await;
+    let to = if only.is_empty() { format!("/plugins/{id}") } else { format!("/plugins/{id}?on={only}") };
+    back(&to, if done > 0 { Ok(format!("Now on {}", displays(done))) } else { Err(format!("None of {} can show it now", displays(total))) })
+}
+
+fn displays(n: usize) -> String {
+    format!("{n} display{}", if n == 1 { "" } else { "s" })
+}
+
+/// Carries something out on several displays at the same time. Returns on how many of them it worked.
+async fn perform_on(app: &Arc<App>, ids: impl IntoIterator<Item = String>, action: &Action) -> (usize, usize) {
+    let mut jobs = tokio::task::JoinSet::new();
     for dev in ids {
-        if let Some(l) = app.live(&dev) {
-            shown += l.order("POST", "/api/run", &format!("id={id}"), "").await.is_ok() as u32;
-        }
+        let (app, action) = (app.clone(), action.clone());
+        jobs.spawn(async move {
+            match app.live(&dev) {
+                Some(l) => clock::perform(&app, &dev, &l, &action).await.is_ok(),
+                None => false,
+            }
+        });
     }
-    back(&format!("/plugins/{id}"), Ok(format!("Now on {shown} display(s)")))
+    let all = jobs.join_all().await;
+    (all.iter().filter(|ok| **ok).count(), all.len())
+}
+
+/// Something for the displays chosen in the overview, now.
+async fn together(State(app): Hub, Form(f): Fields) -> Response {
+    let r = async {
+        let ids: Vec<String> = f.iter().filter(|(k, _)| k == "device").map(|(_, v)| v.clone()).collect();
+        if ids.is_empty() {
+            return Err("Choose at least one display".to_owned());
+        }
+        if field(&f, "action") == "update" {
+            let (sha, old) = {
+                let d = app.data.lock().unwrap();
+                let old: Vec<_> = ids.into_iter().filter(|i| d.devices.get(i).is_some_and(|v| d.update_for(v).is_some())).collect();
+                let sha = old.first().and_then(|i| d.update_for(&d.devices[i])).map(|(sha, _)| sha.clone());
+                (sha.ok_or("These displays already have the newest firmware on the hub")?, old)
+            };
+            let n = displays(old.len());
+            fleet::start_rollout(&app, &sha, old)?;
+            return Ok(format!("Updating {n}. The Firmware page shows how far it is."));
+        }
+        let (done, total) = perform_on(&app, ids, &action(&f)?).await;
+        let text = format!("Done on {done} of {}", displays(total));
+        if done > 0 { Ok(text) } else { Err(text) }
+    };
+    back("/", r.await)
 }
 
 async fn delete_plugin(State(app): Hub, Path(id): Path<String>) -> Response {
@@ -619,7 +698,16 @@ fn schedule(f: &[(String, String)]) -> Result<Schedule, String> {
         .ok_or("Choose a time")?;
     let days = all("day").iter().filter_map(|d| d.parse::<u8>().ok().filter(|d| *d < 7)).fold(0, |a, d| a | 1 << d);
     let devices: std::collections::BTreeSet<String> = all("device").into_iter().collect();
-    let action = match field(f, "action") {
+    let action = action(f)?;
+    if days == 0 || devices.is_empty() {
+        return Err("Choose at least one day and one display".into());
+    }
+    Ok(Schedule { id: rand::random::<u32>().into(), minute, days, devices, action, created: now(), done: Default::default() })
+}
+
+/// What pages::actions() offers.
+fn action(f: &[(String, String)]) -> Result<Action, String> {
+    Ok(match field(f, "action") {
         "restart" => Action::Restart,
         "brightness" => {
             let p =
@@ -628,11 +716,7 @@ fn schedule(f: &[(String, String)]) -> Result<Schedule, String> {
         }
         "home" => Action::Show(String::new()),
         a => Action::Show(a.strip_prefix("show:").filter(|p| valid_plugin_id(p)).ok_or("Choose what to do")?.to_owned()),
-    };
-    if days == 0 || devices.is_empty() {
-        return Err("Choose at least one day and one display".into());
-    }
-    Ok(Schedule { id: rand::random::<u32>().into(), minute, days, devices, action, created: now(), done: Default::default() })
+    })
 }
 
 async fn add_schedule(State(app): Hub, Form(f): Fields) -> Response {
@@ -643,19 +727,8 @@ async fn add_schedule(State(app): Hub, Form(f): Fields) -> Response {
 async fn run_schedule(State(app): Hub, Path(id): Path<u64>) -> Response {
     let found = app.data.lock().unwrap().schedules.iter().find(|s| s.id == id).map(|s| (s.action.clone(), s.devices.clone()));
     let Some((action, devices)) = found else { return back("/schedules", Err("No such schedule".into())) };
-    let total = devices.len();
-    let mut jobs = tokio::task::JoinSet::new();
-    for dev in devices {
-        let (app, action) = (app.clone(), action.clone());
-        jobs.spawn(async move {
-            match app.live(&dev) {
-                Some(l) => clock::perform(&app, &dev, &l, &action).await.is_ok(),
-                None => false,
-            }
-        });
-    }
-    let done = jobs.join_all().await.into_iter().filter(|ok| *ok).count();
-    back("/schedules", Ok(format!("Done on {done} of {total} displays")))
+    let (done, total) = perform_on(&app, devices, &action).await;
+    back("/schedules", Ok(format!("Done on {done} of {}", displays(total))))
 }
 
 async fn delete_schedule(State(app): Hub, Path(id): Path<u64>) -> Response {
@@ -671,16 +744,29 @@ async fn firmware_page(State(app): Hub, Query(q): Query<HashMap<String, String>>
 /// Saves an uploaded firmware file and returns its hash and version.
 async fn receive_firmware(app: &App, mut form: Multipart) -> Result<(String, String), String> {
     let f = form.next_field().await.map_err(|e| e.body_text())?.ok_or("Choose a firmware file")?;
-    let bin = f.bytes().await.map_err(|e| e.body_text())?;
-    let version = store::firmware_version(&bin)?;
-    let sha = sha256(&bin);
-    store::write_private(&app.dir.join("firmware").join(&sha), &bin).map_err(|e| format!("Could not save: {e}"))?;
+    keep_firmware(app, &f.bytes().await.map_err(|e| e.body_text())?)
+}
+
+async fn fetch_firmware(app: &Arc<App>) -> Result<(String, String), String> {
+    let url = app.latest.clone();
+    let bin = tokio::task::spawn_blocking(move || github::download(&url)).await.map_err(|e| e.to_string())??;
+    keep_firmware(app, &bin)
+}
+
+fn keep_firmware(app: &App, bin: &[u8]) -> Result<(String, String), String> {
+    let version = store::firmware_version(bin)?;
+    let sha = sha256(bin);
+    store::write_private(&app.dir.join("firmware").join(&sha), bin).map_err(|e| format!("Could not save: {e}"))?;
     app.change(|d| d.firmware.insert(sha.clone(), Firmware { version: version.clone(), size: bin.len(), added: now() }))?;
     Ok((sha, version))
 }
 
 async fn upload_firmware(State(app): Hub, form: Multipart) -> Response {
     back("/firmware", receive_firmware(&app, form).await.map(|(_, version)| format!("Version {version} is ready to install")))
+}
+
+async fn latest_firmware(State(app): Hub) -> Response {
+    back("/firmware", fetch_firmware(&app).await.map(|(_, version)| format!("The newest version is {version}. It is ready to install.")))
 }
 
 async fn install_firmware(State(app): Hub, Path(sha): Path<String>, Form(f): Fields) -> Response {

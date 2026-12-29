@@ -10,7 +10,7 @@ use crate::store::{Action, Data, Device, Event, SMALL_PLUGIN, now, sha256, versi
 use axum::response::Html;
 use maud::{DOCTYPE, Html as Markup, html};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 type Query = HashMap<String, String>;
@@ -42,8 +42,6 @@ pub const STYLE: &str = include_str!("style.css");
 pub const SCRIPT: &str = include_str!("app.js");
 static STYLE_ID: LazyLock<String> = LazyLock::new(|| sha256(STYLE.as_bytes())[..8].to_owned());
 static SCRIPT_ID: LazyLock<String> = LazyLock::new(|| sha256(SCRIPT.as_bytes())[..8].to_owned());
-/// Where the release workflow puts the newest version.
-const LATEST: &str = "https://github.com/RayvenClaw/cydm/releases/latest/download/firmware.bin";
 
 fn head(title: &str, refresh: Option<u32>) -> Markup {
     html! { head {
@@ -187,6 +185,28 @@ fn status(online: bool, d: &Device) -> Markup {
     html! { @if online { span.st.success { "Online" } } @else { span.st { "Offline" } " " span.muted { "seen " (ago(d.last_seen)) } } }
 }
 
+fn size(d: &Device) -> (u64, u64) {
+    let dev = &d.state["device"];
+    (dev["width"].as_u64().unwrap_or(320), dev["height"].as_u64().unwrap_or(240))
+}
+
+/// The screen of a display. The later pictures come over the WebSocket: for one that is `close`, soon after every change,
+/// and it can be tapped.
+fn picture(id: &str, d: &Device, close: bool) -> Markup {
+    let (w, h) = size(d);
+    let alt = if close { "Current contents of the display. Click to tap." } else { "" };
+    html! { img.screen.js[close].close[close] id={ "screen-" (id) } data-screen=(id) src={ "/d/" (id) "/screen.bmp" } width=(w) height=(h) alt=(alt) draggable="false"; }
+}
+
+/// The screen to look at and tap.
+fn board(id: &str, d: &Device) -> Markup {
+    let (w, h) = size(d);
+    html! { div.board #board {
+        (picture(id, d, true))
+        noscript { iframe src={ "/d/" (id) "/live" } width=(w) height=(h) title="Current contents of the display. Click to tap." {} }
+    } }
+}
+
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
@@ -221,12 +241,12 @@ fn search(q: &Query, to: &str, what: &str, hint: &str, refreshes: bool, more: Ma
     let label = format!("Search {what}");
     html! {
         @let link = refreshes && !q.contains_key("q");
-        @if link { noscript { a.button.search href={ (to) "?q=" } { (icon("search")) (label) } } }
+        @if link { noscript { a.button.search href={ (to) "?q=" @if q.contains_key("list") { "&list=1" } } { (icon("search")) (label) } } }
         form.search.js[link] role="search" action=(to) {
                 input type="search" name="q" value=(wanted(q)) placeholder=(hint) aria-label=(label) maxlength="100" autocomplete="off" autofocus[refreshes && !link && wanted(q).is_empty()];
             (more)
             button { (icon("search")) "Search" }
-            @if q.contains_key("q") { a.button href=(to) { "Clear" } }
+            @if q.contains_key("q") { a.button href={ (to) @if q.contains_key("list") { "?list=1" } } { "Clear" } }
         }
     }
 }
@@ -249,6 +269,7 @@ pub fn fleet(app: &App, q: &Query) -> Html<String> {
     // A refresh would repeat the message of the last action for ever, or empty a name being typed.
     let refresh =
         (!q.contains_key("q") && !q.contains_key("ok") && !q.contains_key("err") && app.pending.lock().unwrap().is_empty()).then_some(10);
+    let as_list = q.contains_key("list");
     let list: Vec<_> = by_name(&data)
         .into_iter()
         .filter(|(id, d)| {
@@ -264,24 +285,59 @@ pub fn fleet(app: &App, q: &Query) -> Html<String> {
     let body = html! {
         div.head {
             h1 { "Displays" }
-            @if !data.devices.is_empty() { (search(q, "/", "displays", "Name, address, plugin, offline", true, html! {})) }
+            @if !data.devices.is_empty() {
+                (search(q, "/", "displays", "Name, address, plugin, offline", true, html! { @if as_list { input type="hidden" name="list" value="1"; } }))
+            }
         }
         (waiting(app))
         (outdated(&data))
+        @if !data.devices.is_empty() {
+            nav.tabs aria-label="View" {
+                a.active[!as_list] href="/" aria-current=[(!as_list).then_some("page")] { "Screens" }
+                a.active[as_list] href="/?list=1" aria-current=[as_list.then_some("page")] { "List" }
+            }
+        }
         @if data.devices.is_empty() {
             p.empty { "No displays yet. On a display, open Settings, choose \"Set hub address\" and enter the address of this page. It then appears here for approval." }
         } @else { (found(q, list.len(), data.devices.len(), "displays")) }
         @if !list.is_empty() {
+            (together(&data))
+        }
+        @if !list.is_empty() && !as_list {
+            ul.wall {
+                @for (id, d) in &list {
+                    @let on = app.live(id).is_some();
+                    @let s = &d.state;
+                    li id={ "card-" (id) } {
+                        a.face href={ "/d/" (id) } aria-label=(d.name(id)) {
+                            @if on { (picture(id, d, false)) } @else { span.off { (icon("displays")) "Offline" } }
+                        }
+                        div.line {
+                            label.inline { (pick(id)) a href={ "/d/" (id) } { b { (d.name(id)) } } }
+                            (status(on, d))
+                        }
+                        p.muted {
+                            (showing(d))
+                            @if on { ", " (s["rssi"]) " dBm, " (s["heap"].as_u64().unwrap_or(0) / 1024) " KB free" }
+                        }
+                        (trouble(on, d))
+                        @if let Some((_, f)) = data.update_for(d) { a.st.started href={ "/d/" (id) "#firmware" } { (f.version) " available" } }
+                    }
+                }
+            }
+        }
+        @if !list.is_empty() && as_list {
             div.table { table {
-                thead { tr { th { "Name" } th { "Status" } th { "Showing" } th { "Version" } th { "Wi-Fi" } th { "Free memory" } th { "Running for" } } }
+                thead { tr { th.js { span.sr { "Choose" } } th { "Name" } th { "Status" } th { "Showing" } th { "Version" } th { "Wi-Fi" } th { "Free memory" } th { "Running for" } } }
                 tbody {
                     @for (id, d) in list {
                         @let on = app.live(id).is_some();
                         @let s = &d.state;
                         tr id={ "row-" (id) } {
+                            td.js { (pick(id)) }
                             td { a href={ "/d/" (id) } { (d.name(id)) } }
-                            td { (status(on, d)) @if on && BAD_RESTARTS.contains(&text(&s["restart"])) { " " span.st.failure { "restarted after a " (if s["restart"] == "crash" { "crash" } else { "hang" }) } } }
-                            td { (showing(d)) @if d.state["plugins"].as_array().is_some_and(|p| p.iter().any(|p| !text(&p["error"]).is_empty())) { " " span.st.failure { "plugin error" } } }
+                            td { (status(on, d)) }
+                            td { (showing(d)) " " (trouble(on, d)) }
                             td { (text(&s["version"])) @if let Some((_, f)) = data.update_for(d) { " " a.st.started href={ "/d/" (id) "#firmware" } { (f.version) " available" } } }
                             @if on {
                                 td { (s["rssi"]) " dBm" }
@@ -295,6 +351,31 @@ pub fn fleet(app: &App, q: &Query) -> Html<String> {
         }
     };
     page(app, &data, "Displays", "/", refresh, q, body)
+}
+
+fn trouble(on: bool, d: &Device) -> Markup {
+    let s = &d.state;
+    html! {
+        @if on && BAD_RESTARTS.contains(&text(&s["restart"])) { span.st.failure { "restarted after a " (if s["restart"] == "crash" { "crash" } else { "hang" }) } " " }
+        @if s["plugins"].as_array().is_some_and(|p| p.iter().any(|p| !text(&p["error"]).is_empty())) { span.st.failure { "plugin error" } }
+    }
+}
+
+/// Belongs to the form of together(). Without scripts the page would refresh and forget the choice.
+fn pick(id: &str) -> Markup {
+    html! { input.js type="checkbox" name="device" value=(id) form="together" aria-label="Choose"; }
+}
+
+/// Something to do on all chosen displays. It is out of the way until one is.
+fn together(data: &Data) -> Markup {
+    let newest = data.devices.values().find_map(|d| data.update_for(d));
+    html! {
+        form.card.row.js #together method="post" action="/together" {
+            button.quiet #all type="button" { "Choose all" }
+            (actions(&all_plugins(data), html! { @if let Some((_, f)) = newest { option value="update" { "Update to " (f.version) } } }))
+            button.primary { "Do it now" }
+        }
+    }
 }
 
 /// Points to the page that updates all of them.
@@ -335,7 +416,7 @@ pub fn device(app: &App, id: &str, q: &Query) -> Html<String> {
     let Some(d) = data.devices.get(id) else { return missing(app, &data, "display") };
     let s = &d.state;
     let dev = &s["device"];
-    let (w, h) = (dev["width"].as_u64().unwrap_or(320), dev["height"].as_u64().unwrap_or(240));
+    let (w, h) = size(d);
     let act = |path: &str| format!("/d/{id}/{path}");
     let all: Vec<&Value> = s["plugins"].as_array().into_iter().flatten().collect();
     let list: Vec<&Value> = all
@@ -367,10 +448,12 @@ pub fn device(app: &App, id: &str, q: &Query) -> Html<String> {
             div.detail {
                 div {
                     @if on {
-                        div.board #board {
-                            // From here on the pictures come over the WebSocket.
-                            img.js #screen src=(act("screen.bmp")) width=(w) height=(h) alt="Current contents of the display. Click to tap." draggable="false";
-                            noscript { iframe src=(act("live")) width=(w) height=(h) title="Current contents of the display. Click to tap." {} }
+                        (board(id, d))
+                        @if dev["brightness"].is_u64() {
+                            form.slider #brightness method="post" action=(act("brightness")) data-auto {
+                                label { span { "Brightness" } input type="range" name="brightness" min="5" max="255" value=(dev["brightness"]); }
+                                noscript { button { "Set" } }
+                            }
                         }
                         div.actions #controls {
                             form method="post" action=(act("run")) { button name="plugin" value="" { "Home screen" } }
@@ -460,7 +543,6 @@ pub fn device(app: &App, id: &str, q: &Query) -> Html<String> {
                         section #settings {
                             h2 { "Display settings" }
                             form.card method="post" action=(act("device")) {
-                                label { "Brightness" input type="range" name="brightness" min="5" max="255" value=(dev["brightness"]); }
                                 label { "Dim after minutes without a touch (0 = never)" input type="number" name="dim" min="0" max="1440" value=(dev["dim"]); }
                                 @if let Some(auto) = dev["autostart"].as_str() {
                                     label { "Start with" select name="autostart" {
@@ -551,11 +633,12 @@ fn device_firmware(app: &App, data: &Data, id: &str, d: &Device, on: bool) -> Ma
                             button.primary[update.is_some()] { "Install" }
                         }
                     }
+                    form method="post" action={ "/d/" (id) "/latest" } { button.primary[update.is_none()] data-busy="Downloading" { (icon("firmware")) "Install the newest release from GitHub" } }
                     form.row method="post" enctype="multipart/form-data" action={ "/d/" (id) "/firmware" } data-drop=".bin" {
-                        label { "Another firmware.bin, or drop it on this page" input type="file" name="file" accept=".bin" required; }
+                        label { "Or a firmware.bin of your own, also by dropping it here" input type="file" name="file" accept=".bin" required; }
                         button { "Upload and install" }
                     }
-                    p.muted { a href=(LATEST) { "Download the newest firmware.bin" } " from GitHub. Plugins and settings are kept. If an update does not work, the display goes back to " (has) " by itself." }
+                    p.muted { "Plugins and settings are kept. If an update does not work, the display goes back to " (has) " by itself." }
                 }
             }
         }
@@ -661,13 +744,30 @@ pub fn activity(app: &App, q: &Query) -> Html<String> {
     page(app, &data, "Activity", "/activity", (!q.contains_key("q")).then_some(30), q, body)
 }
 
+/// Every plugin some display has, by ID, with its name.
+fn all_plugins(data: &Data) -> BTreeMap<&str, &str> {
+    data.devices.values().filter_map(|d| d.state["plugins"].as_array()).flatten().map(|p| (text(&p["id"]), text(&p["name"]))).collect()
+}
+
+/// What web::action() understands.
+fn actions(plugins: &BTreeMap<&str, &str>, more: Markup) -> Markup {
+    html! {
+        label { "What to do" select name="action" {
+            @for (id, name) in plugins { option value={ "show:" (id) } { "Show " (name) } }
+            option value="home" { "Show the home screen" }
+            option value="brightness" { "Set the brightness" }
+            option value="restart" { "Restart" }
+            (more)
+        } }
+        label.level { "Brightness in %" input type="number" name="brightness" min="2" max="100" value="20"; }
+    }
+}
+
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 pub fn schedules(app: &App, q: &Query) -> Html<String> {
     let data = app.data.lock().unwrap();
-    // Every plugin some display has, by ID, with its name.
-    let plugins: std::collections::BTreeMap<&str, &str> =
-        data.devices.values().filter_map(|d| d.state["plugins"].as_array()).flatten().map(|p| (text(&p["id"]), text(&p["name"]))).collect();
+    let plugins = all_plugins(&data);
     let what = |a: &Action| match a {
         Action::Show(p) if p.is_empty() => "Show the home screen".to_owned(),
         Action::Show(p) => format!("Show {}", plugins.get(p.as_str()).unwrap_or(&p.as_str())),
@@ -724,13 +824,7 @@ pub fn schedules(app: &App, q: &Query) -> Html<String> {
                     form.card method="post" {
                         label { "Time" input type="time" name="time" required; }
                         fieldset { legend { "Days" } div.actions { @for (i, d) in DAYS.iter().enumerate() { label.inline { input type="checkbox" name="day" value=(i) checked; (d) } } } }
-                        label { "What to do" select name="action" {
-                            @for (id, name) in &plugins { option value={ "show:" (id) } { "Show " (name) } }
-                            option value="home" { "Show the home screen" }
-                            option value="brightness" { "Set the brightness below" }
-                            option value="restart" { "Restart" }
-                        } }
-                        label { "Brightness in %, only for that choice" input type="number" name="brightness" min="2" max="100" value="20"; }
+                        (actions(&plugins, html! {}))
                         fieldset { legend { "Displays" } (choose(&data, app, |_, _| true, |_, _| html! {})) }
                         button.primary { "Add schedule" }
                     }
@@ -874,7 +968,7 @@ pub fn library(app: &App, q: &Query) -> Html<String> {
                     h2 { "Write a new one" }
                     form.card method="post" action="/plugins/save" {
                         label { "ID" input name="id" pattern="[a-z0-9_\\-]{1,24}" required title="a-z, 0-9, - and _, up to 24 characters"; }
-                        label { "Source" textarea.source name="source" rows="14" spellcheck="false" required { "\n" (TEMPLATE) } }
+                        (editor(TEMPLATE, 14))
                         button.primary { "Add plugin" }
                     }
                 }
@@ -906,8 +1000,18 @@ pub fn plugin(app: &App, id: &str, q: &Query) -> Html<String> {
         html! {
             h1 { (a.name) }
             @if !a.version.is_empty() { p.muted { (a.version) ". " (a.description) } }
-            div.detail.even {
+            div.detail.workshop {
+                section #source {
+                    h2 { "Source" }
+                    @if data.bundled.contains(id) { p.muted { "Comes with the hub, which restores it at every start and keeps your version as a .moved file. To go on using changes, save them as a new plugin with another ID." } }
+                    form method="post" action="/plugins/save" {
+                        input type="hidden" name="id" value=(id);
+                        (editor(&p.source, 34))
+                        button.primary { "Save and update displays" }
+                    }
+                }
                 div {
+                    (trial(app, &data, id, q))
                     section {
                         h2 { "Displays with this plugin" }
                         @if data.devices.is_empty() { p.empty { "No displays yet." } }
@@ -943,18 +1047,37 @@ pub fn plugin(app: &App, id: &str, q: &Query) -> Html<String> {
                         (confirm("Delete plugin", "Yes, from the library and every display it was assigned to", &act("delete")))
                     }
                 }
-                section {
-                    h2 { "Source" }
-                    @if data.bundled.contains(id) { p.muted { "Comes with the hub, which restores it at every start and keeps your version as a .moved file. To go on using changes, save them as a new plugin with another ID." } }
-                    form method="post" action="/plugins/save" {
-                        input type="hidden" name="id" value=(id);
-                        textarea.source name="source" rows="34" spellcheck="false" aria-label="Source" { "\n" (p.source) }
-                        button.primary { "Save and update displays" }
-                    }
-                }
             }
         },
     )
+}
+
+/// app.js colours the text of the field in the element behind it.
+fn editor(source: &str, rows: u32) -> Markup {
+    html! { div.editor {
+        pre.js data-still aria-hidden="true" {}
+        textarea.source name="source" rows=(rows) spellcheck="false" autocapitalize="off" required aria-label="Source" { "\n" (source) }
+    } }
+}
+
+/// The screen of one display with this plugin, next to its source.
+fn trial(app: &App, data: &Data, id: &str, q: &Query) -> Markup {
+    let list: Vec<_> = by_name(data).into_iter().filter(|(dev, d)| app.live(dev).is_some() && d.plugin(id).is_some()).collect();
+    let on = q.get("on");
+    let one = list.iter().find(|(dev, _)| Some(*dev) == on).or_else(|| list.iter().find(|(_, d)| d.state["active"] == id)).or(list.first());
+    html! { @if let Some((dev, d)) = one {
+        section #trial {
+            h2 { "On " a href={ "/d/" (dev) } { (d.name(dev)) } }
+            (board(dev, d))
+            @if let Some(e) = d.plugin(id).map(|p| text(&p["error"])).filter(|e| !e.is_empty()) { p.error role="status" { (e) } }
+            @if let Some(e) = plugin_errors(app, dev).get(id) { p.error role="status" { "The display refused it: " (e) } }
+            div.actions {
+                @if d.state["active"] == id { span.st.success { "On screen" } }
+                @else { form method="post" action={ "/plugins/" (id) "/show" } { button name="device" value=(dev) { "Show it here" } } }
+                @for (other, d) in list.iter().filter(|(o, _)| o != dev) { a.button href={ "/plugins/" (id) "?on=" (other) } { (d.name(other)) } }
+            }
+        }
+    } }
 }
 
 // ---- firmware
@@ -991,7 +1114,7 @@ pub fn firmware(app: &App, q: &Query) -> Html<String> {
             @for (sha, f) in list {
                 section id={ "f-" (sha) } {
                     h2 { "Version " (f.version) }
-                    p.muted { (f.size / 1024) " KB, uploaded " (ago(f.added)) }
+                    p.muted { (f.size / 1024) " KB, added " (ago(f.added)) }
                     @if data.devices.is_empty() { p { "No displays yet." } }
                     @else if !running {
                         form.card method="post" action={ "/firmware/" (sha) "/install" } {
@@ -1003,11 +1126,11 @@ pub fn firmware(app: &App, q: &Query) -> Html<String> {
                 }
             }
             section #upload {
-                h2 { "Upload a version" }
+                h2 { "Add a version" }
+                form method="post" action="/firmware/latest" { button.primary data-busy="Downloading" { (icon("firmware")) "Get the newest release from GitHub" } }
                 form.card method="post" enctype="multipart/form-data" data-drop=".bin" {
-                    p.muted { a href=(LATEST) { "Download the newest firmware.bin" } " from GitHub, then upload it here." }
-                    label { "firmware.bin" input type="file" name="file" accept=".bin" required; }
-                    button.primary { "Upload firmware" }
+                    label { "Or a firmware.bin of your own, also by dropping it on this page" input type="file" name="file" accept=".bin" required; }
+                    button { "Upload firmware" }
                 }
             }
         },
