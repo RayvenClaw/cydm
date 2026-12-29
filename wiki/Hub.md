@@ -42,17 +42,34 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 
 <img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-settings.png" width="360" alt="Settings on the display: Hub: Waiting for approval, with the code">
 
+## Install plugins
+
+On the page of a display, "Add plugins" lists what the library has and the display does not: press "Install". Your own `.lua` files go into the library and onto the display in one step, by choosing them there or dropping them anywhere on the page. An offline display gets them when it is back.
+
+![Page of one display with "Add plugins" open](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-add-plugins.png)
+
+To put one plugin on several displays, open it under Plugins.
+
+## Update the firmware
+
+1. Download [firmware.bin](https://github.com/RayvenClaw/cydm/releases/latest/download/firmware.bin) of the latest release.
+2. On the page of a display, choose it under Firmware, or drop it on the page, and press "Upload and install". The page shows when it is done, or why it failed.
+
+The hub keeps the file: displays with an older version then say that a newer one is available, and install it with one click on their page, or all together under Firmware.
+
 ## What it does
 
 | Page | |
 |---|---|
-| Displays | Status of all; per display: live screen with taps, log, signal and memory of the last 24 hours, plugins and their settings, rotation, display settings, restart |
+| Displays | Status of all; per display: live screen with taps, log, signal and memory of the last 24 hours, [plugins](#install-plugins) and their settings, [firmware](#update-the-firmware), rotation, display settings, restart |
 | Plugins | A library, with everything in `plugins` from the start. Assigned displays get every change within seconds, offline ones when they return |
 | Schedules | Show a plugin, set the brightness or restart, at a time of day on chosen weekdays and displays |
 | Activity | The last 500 restarts, updates, errors and lost connections |
 | Firmware | Upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
 
-- Search finds entries with all the words, in any order, also `offline` or `plugin error` on Displays. Displays and Activity do not refresh while searching.
+- Open pages stay up to date by themselves over a WebSocket: other browsers, the display's own web GUI and taps on it all show within about two seconds, without touching what you are typing. "Live" at the bottom left shows the connection. While a display's page is open, the hub asks that display every 2 seconds instead of every 10.
+- Without JavaScript everything still works, with page loads and a slower refresh.
+- Search finds entries with all the words, in any order, also `offline` or `plugin error` on Displays.
 - The image contains `plugins/*.lua`. A newer one (`docker compose pull`, or `docker compose up -d --build` from source) adds new ones and updates the others, also on the displays they are assigned to. At every start the hub writes each of them to `/data/plugins` if it is missing there or differs. What was there is renamed to `NAME.lua.moved` (then `.moved.2` and so on), which the hub does not load. To go on using your changes, save them under another name.
 - Other plugins stay as they are. Delete them in the web GUI: one whose file was only removed from the folder is written again.
 - From source without Compose, in the main folder: `docker build --build-context repo=. -t cydm-hub hub`
@@ -92,7 +109,7 @@ Activity:
 
 ## Security
 
-- Plain HTTP: use it on a trusted network, or put a reverse proxy with TLS in front that forwards WebSockets and the `Host` header. Displays then need the `https://` address and accept Let's Encrypt and Google Trust Services certificates only.
+- Plain HTTP: use it on a trusted network, or put a reverse proxy with TLS in front that forwards WebSockets (`/live` for browsers, `/device/ws` for displays) and the `Host` header. Displays then need the `https://` address and accept Let's Encrypt and Google Trust Services certificates only.
 - An `https://` hub connection leaves too little memory for a second encrypted one, so plugins that fetch `https://` addresses usually fail. Prefer `http://` if you use such plugins.
 - Each display (firmware 1.2.0 or newer) creates a P-256 key pair and signs a fresh challenge at every connection. The hub stores only the public key.
 - The private key is not encrypted in the display's flash: whoever holds the display can copy it.
