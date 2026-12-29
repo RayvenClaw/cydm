@@ -494,6 +494,7 @@ async fn sync(app: &App, id: &str, live: &Live) -> Result<bool, String> {
                     app.touch();
                     continue;
                 }
+                live.errors.lock().unwrap().remove(&plugin);
                 if fresh {
                     app.change(|d| d.devices.get_mut(id).and_then(|d| d.installed.get_mut(&plugin)).map(|rev| *rev = 0))?;
                 }

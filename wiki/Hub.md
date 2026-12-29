@@ -2,7 +2,7 @@ Monitors, updates and manages CYD-M displays (firmware 1.1.0 or newer). The disp
 
 It is optional: a single display is managed in its own [web GUI](https://github.com/RayvenClaw/cydm/wiki/Getting-Started#the-web-gui). The hub is worth it for several, and they go on working while it is off.
 
-![Displays page: one waiting for approval, four online, one offline](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-displays.png)
+![Displays page: one waiting for approval, and the live screens of the others](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-displays.png)
 
 ## Start
 
@@ -50,24 +50,35 @@ On the page of a display, "Add plugins" lists what the library has and the displ
 
 To put one plugin on several displays, open it under Plugins.
 
+## Write plugins
+
+The page of a plugin has an editor next to the live screen of a display that has the plugin. Save with Ctrl+S: the displays get the new version within seconds, and an error appears beside the code. Tab indents; press Escape first to leave the field with Tab.
+
+![Page of the Home Assistant plugin, with its source and a live screen](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugin.png)
+
 ## Update the firmware
 
-1. Download [firmware.bin](https://github.com/RayvenClaw/cydm/releases/latest/download/firmware.bin) of the latest release.
-2. On the page of a display, choose it under Firmware, or drop it on the page, and press "Upload and install". The page shows when it is done, or why it failed.
+On the page of a display, press "Install the newest release from GitHub". The page shows when it is done, or why it failed. A `firmware.bin` of your own can be uploaded there, too, or dropped on the page.
+
+The hub contacts GitHub only when you press this button or the one under Firmware. Without internet access, download [firmware.bin](https://github.com/RayvenClaw/cydm/releases/latest/download/firmware.bin) on another computer and upload it.
 
 The hub keeps the file: displays with an older version then say that a newer one is available, and install it with one click on their page, or all together under Firmware.
+
+## Several displays at once
+
+Tick them on the Displays page, choose what to do and press the button. For something that should happen every day, use Schedules.
 
 ## What it does
 
 | Page | |
 |---|---|
-| Displays | Status of all; per display: live screen with taps, log, signal and memory of the last 24 hours, [plugins](#install-plugins) and their settings, [firmware](#update-the-firmware), rotation, display settings, restart |
+| Displays | Screens and status of all, or a list; show a plugin, set the brightness, restart or update on [several at once](#several-displays-at-once); per display: live screen with taps, log, signal and memory of the last 24 hours, [plugins](#install-plugins) and their settings, [firmware](#update-the-firmware), brightness, rotation, display settings, restart |
 | Plugins | A library, with everything in `plugins` from the start. Assigned displays get every change within seconds, offline ones when they return |
 | Schedules | Show a plugin, set the brightness or restart, at a time of day on chosen weekdays and displays |
 | Activity | The last 500 restarts, updates, errors and lost connections |
-| Firmware | Upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
+| Firmware | Get the newest release or upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
 
-- Open pages stay up to date by themselves over a WebSocket: other browsers, the display's own web GUI and taps on it all show within about two seconds, without touching what you are typing. "Live" at the bottom left shows the connection. While a display's page is open, the hub asks that display every 2 seconds instead of every 10.
+- Open pages stay up to date by themselves over a WebSocket: other browsers, the display's own web GUI and taps on it all show within about two seconds, without touching what you are typing. "Live" at the bottom left shows the connection. While a display's page is open, the hub asks that display every 2 seconds instead of every 10. The screens on the Displays page are renewed every 15 seconds, and only if they changed (firmware 1.3 or newer).
 - Without JavaScript everything still works, with page loads and a slower refresh.
 - Search finds entries with all the words, in any order, also `offline` or `plugin error` on Displays.
 - The image contains `plugins/*.lua`. A newer one (`docker compose pull`, or `docker compose up -d --build` from source) adds new ones and updates the others, also on the displays they are assigned to. At every start the hub writes each of them to `/data/plugins` if it is missing there or differs. What was there is renamed to `NAME.lua.moved` (then `.moved.2` and so on), which the hub does not load. To go on using your changes, save them under another name.
@@ -94,10 +105,6 @@ One display, with its live screen:
 The plugin library:
 
 ![Plugins page](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugins.png)
-
-One plugin, with the displays that have it, the settings they share and its source:
-
-![Page of the Home Assistant plugin](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugin.png)
 
 Schedules:
 

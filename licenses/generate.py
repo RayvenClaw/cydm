@@ -81,7 +81,8 @@ def firmware():
 
 # What GPL-3.0 allows in a combined work. Of several, the first one is used.
 CRATES = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
-HUB_EXTRA = [("musl", "MIT", "https://musl.libc.org", [TEXTS / "musl.txt"]),
+HUB_EXTRA = [("Root certificates of Mozilla (in /etc/ssl/certs)", "MPL-2.0", "https://gitlab.alpinelinux.org/alpine/ca-certificates", [TEXTS / "MPL-2.0.txt"]),
+    ("musl", "MIT", "https://musl.libc.org", [TEXTS / "musl.txt"]),
     ("NerdMiner v2 and HAN Miner (parts, in /plugins/nerdminer.lua)", "MIT", "https://github.com/bitmaker-hub/nerdminer_v2",
      [comment(ROOT / "src/miner.cpp")]),
     ("homepage (parts, in /plugins/tdarr.lua and proxmox-bs.lua)", "GPL-3.0", "https://github.com/gethomepage/homepage", [ROOT / "LICENSE"]),

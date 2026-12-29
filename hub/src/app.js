@@ -12,7 +12,10 @@ const style = d => $('link[rel=stylesheet]', d)?.getAttribute('href') + $('scrip
 // Fallbacks for browsers without scripts. A parsed page would bring their content to life.
 const strip = d => { for (const n of d.querySelectorAll('noscript')) n.remove(); return d; };
 // What belongs to the user or to this script.
-const mine = (e, name) => (name === 'open' && e.nodeName === 'DETAILS') || (name === 'src' && e.id === 'screen');
+const mine = (e, name) => (name === 'open' && e.nodeName === 'DETAILS') || (name === 'src' && e.dataset.screen);
+
+// Not e.id: in a form that is its field called "id".
+const id = e => e.getAttribute?.('id');
 
 function morph(a, b) {
   if (a.nodeType !== Node.ELEMENT_NODE) { if (a.data !== b.data) a.data = b.data; return; }
@@ -20,11 +23,11 @@ function morph(a, b) {
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !mine(a, name)) a.removeAttribute(name);
   // Only the defaults of fields: the browser itself keeps what somebody has entered.
   for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value && !mine(a, name)) a.setAttribute(name, value);
-  const ids = new Set([...b.children].map(c => c.id));
-  for (const c of [...a.children]) if (c.id && !ids.has(c.id)) c.remove();
+  const ids = new Set([...b.children].map(id));
+  for (const c of [...a.children]) if (id(c) && !ids.has(id(c))) c.remove();
   let at = a.firstChild;
   for (const y of [...b.childNodes]) {
-    const x = y.id ? [...a.children].find(c => c.id === y.id) : at && !at.id && at.nodeName === y.nodeName ? at : null;
+    const x = id(y) ? [...a.children].find(c => id(c) === id(y)) : at && !id(at) && at.nodeName === y.nodeName ? at : null;
     if (!x) { a.insertBefore(document.importNode(y, true), at); continue; }
     if (x === at) at = at.nextSibling;
     else a.insertBefore(x, at);
@@ -33,11 +36,14 @@ function morph(a, b) {
   while (at) { const next = at.nextSibling; at.remove(); at = next; }
 }
 
+function reload() { leaving = true; location.reload(); }
 function apply(d) {
   // The hub was updated, or the login ended.
-  if (style(d) !== style(document) || !$('.shell', d)) return location.reload();
+  if (style(d) !== style(document) || !$('.shell', d)) return reload();
   morph($('.shell'), $('.shell', strip(d)));
   document.title = d.title;
+  screens();
+  arrange();
 }
 
 // ---- messages
@@ -58,7 +64,14 @@ function say(text, bad) {
 let socket, tries = 0, timer;
 const view = () => location.pathname + location.search;
 const tell = o => socket?.readyState === WebSocket.OPEN && (socket.send(JSON.stringify(o)), true);
-const show = () => tell({ view: view(), visible: !document.hidden });
+const show = () => { tell({ view: view() }); screens(true); };
+// Which pictures the page has room for. The one that can be tapped is followed closely.
+let shown = '';
+function screens(again) {
+  const all = document.hidden ? [] : [...document.querySelectorAll('img[data-screen]')];
+  const wanted = JSON.stringify(Object.fromEntries(all.map(i => [i.dataset.screen, i.classList.contains('close')])));
+  if ((again || wanted !== shown) && tell({ screens: JSON.parse(wanted) })) shown = wanted;
+}
 function status(text, on) {
   $('#link .dot').classList.toggle('on', on);
   if ($('#link .name').textContent !== text) $('#link .name').textContent = text;
@@ -70,12 +83,12 @@ function connect() {
   s.onopen = () => { tries = 0; status('Live', true); show(); };
   s.onmessage = e => typeof e.data === 'string' ? apply(parse(e.data)) : picture(e.data);
   s.onclose = async e => {
-    if (e.code === 4401) return location.reload();
+    if (e.code === 4401) return reload();
     status('Reconnecting', false);
     // A refused WebSocket does not say why. If the login has ended, the page leads there.
     if (tries++) {
       const r = await fetch(view(), { redirect: 'manual' }).catch(() => null);
-      if (r?.type === 'opaqueredirect') return location.reload();
+      if (r?.type === 'opaqueredirect') return reload();
     }
     timer = setTimeout(connect, Math.min(500 * 2 ** tries, 10000));
   };
@@ -88,18 +101,18 @@ addEventListener('visibilitychange', () => {
 
 // ---- the screen of a display
 
-function picture(blob) {
-  const img = $('#screen');
+async function picture(blob) {
+  const img = document.getElementById('screen-' + await blob.slice(0, 12).text());
   if (!img) return;
   const old = img.src;
-  img.src = URL.createObjectURL(new Blob([blob], { type: 'image/bmp' }));
+  img.src = URL.createObjectURL(blob.slice(12, blob.size, 'image/bmp'));
   if (old.startsWith('blob:')) URL.revokeObjectURL(old);
 }
 
 function tap(img, e) {
   const b = img.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
   const on = (at, size, pixels) => Math.min(pixels - 1, Math.max(0, Math.floor(at * pixels / size)));
-  if (!tell({ tap: [on(x, b.width, img.getAttribute('width')), on(y, b.height, img.getAttribute('height'))] })) return say('Not connected to the hub', true);
+  if (!tell({ tap: img.dataset.screen, x: on(x, b.width, img.getAttribute('width')), y: on(y, b.height, img.getAttribute('height')) })) return say('Not connected to the hub', true);
   const dot = document.createElement('i');
   dot.className = 'tap';
   dot.style.left = img.offsetLeft + x + 'px';
@@ -109,7 +122,12 @@ function tap(img, e) {
 }
 
 addEventListener('click', e => {
-  if (e.target.id === 'screen') tap(e.target, e);
+  if (e.target.matches?.('.screen.close')) tap(e.target, e);
+  if (e.target.id === 'all') {
+    const all = picks(), on = all.some(b => !b.checked);
+    for (const b of all) b.checked = on;
+    arrange();
+  }
   if (e.target.closest?.('.toast')) e.target.closest('.toast').remove();
 });
 
@@ -125,6 +143,8 @@ function find(form) {
 }
 let typing;
 addEventListener('input', e => {
+  if (e.target.matches('.editor textarea')) paint(e.target);
+  arrange();
   const form = e.target.closest('form.search');
   if (form) { clearTimeout(typing); typing = setTimeout(find, 200, form); }
 });
@@ -142,8 +162,9 @@ function post(url, body, progress) {
 
 async function submit(form, button) {
   const files = form.getAttribute('enctype') === 'multipart/form-data';
-  const data = new FormData(form, button);
+  const data = button.form === form ? new FormData(form, button) : new FormData(form);
   const inside = [...button.childNodes];
+  if (button.dataset.busy) button.textContent = button.dataset.busy + '…';
   button.disabled = true;
   for (const t of document.querySelectorAll('.toast.err')) t.remove();
   button.dataset.still = '';
@@ -151,8 +172,9 @@ async function submit(form, button) {
     const x = await post(action(form), files ? data : new URLSearchParams(data), n => { if (files) button.textContent = n < 100 ? `Uploading ${n} %` : 'Checking'; });
     const d = parse(x.responseText), at = new URL(x.responseURL);
     if (!$('body', d).children.length || x.status >= 400) throw new Error(x.responseText || 'Error ' + x.status);
-    if (at.pathname !== location.pathname) return location.assign(at);
     const result = $('.toast', d), failed = result?.classList.contains('err');
+    if (failed && at.pathname !== location.pathname) throw new Error(result.textContent); // keeps what was entered
+    if (at.pathname !== location.pathname) { leaving = true; return location.assign(at); }
     if (!failed) {
       HTMLFormElement.prototype.reset.call(form); // what was entered is now what the hub has
       form.closest('details:not(.add)')?.removeAttribute('open');
@@ -174,6 +196,75 @@ addEventListener('submit', e => {
   if (form.classList.contains('search')) { e.preventDefault(); clearTimeout(typing); find(form); }
   else if (form.getAttribute('method') === 'post' && action(form) !== '/logout') { e.preventDefault(); submit(form, e.submitter || $('button', form)); }
 });
+
+// A slider acts when it is let go.
+addEventListener('change', e => { const f = e.target.closest('form[data-auto]'); if (f) submit(f, document.createElement('button')); });
+
+// ---- choosing several displays
+
+const picks = () => [...document.querySelectorAll('[form=together]')];
+function arrange() {
+  const bar = $('#together');
+  if (bar) {
+    const all = picks(), n = all.filter(b => b.checked).length;
+    bar.classList.toggle('idle', !n);
+    $('#all').textContent = n && n === all.length ? 'Choose none' : 'Choose all';
+    $('.primary', bar).textContent = n > 1 ? `Do it on ${n} displays` : 'Do it now';
+  }
+  for (const l of document.querySelectorAll('.level')) l.hidden = l.closest('form').elements.action.value !== 'brightness';
+  for (const t of document.querySelectorAll('.editor textarea')) paint(t);
+}
+
+// ---- the editor: a see-through field in front of its own text in colour
+
+const LUA = /(--\[(=*)\[[^]*?(?:\]\2\]|$)|--[^\n]*)|(\[(=*)\[[^]*?(?:\]\4\]|$)|"(?:\\[^]|[^"\\\n])*"?|'(?:\\[^]|[^'\\\n])*'?)|\b(and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\b|\b(0x[\da-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?)|\b(ui|http|json|timer|tcp|wifi|miner|ping|sha256|log)\b(?=[.(])/g;
+const painted = new WeakMap();
+function paint(t) {
+  if (painted.get(t) === t.value) return;
+  painted.set(t, t.value);
+  const out = document.createDocumentFragment(), text = t.value;
+  let line, at = 0;
+  const next = () => { line = document.createElement('span'); out.append(line); };
+  const add = (s, kind) => s.split('\n').forEach((part, i) => {
+    if (i) { line.append('\n'); next(); }
+    if (!part) return;
+    if (!kind) return line.append(part);
+    const e = document.createElement('i');
+    e.className = kind;
+    e.textContent = part;
+    line.append(e);
+  });
+  next();
+  for (const m of text.matchAll(LUA)) {
+    add(text.slice(at, m.index));
+    add(m[0], m[1] !== undefined ? 'comment' : m[3] !== undefined ? 'text' : m[5] ? 'word' : m[6] ? 'number' : 'api');
+    at = m.index + m[0].length;
+  }
+  add(text.slice(at));
+  const behind = t.previousElementSibling;
+  behind.replaceChildren(out);
+  behind.scrollTo(t.scrollLeft, t.scrollTop);
+}
+addEventListener('scroll', e => { if (e.target.matches?.('.editor textarea')) e.target.previousElementSibling.scrollTo(e.target.scrollLeft, e.target.scrollTop); }, true);
+
+// Through execCommand, so that undo knows about it.
+const type = s => document.execCommand('insertText', false, s);
+let escaped = false;
+addEventListener('keydown', e => {
+  const t = e.target;
+  if (!t.matches('.editor textarea')) return;
+  const start = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1, before = t.value.slice(start, t.selectionStart);
+  if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); t.form.requestSubmit(); }
+  // Escape and then Tab leaves the field, for those who have no mouse.
+  else if (e.key === 'Tab' && !escaped && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); type('  '); }
+  else if (e.key === 'Enter' && !e.isComposing && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    type('\n' + before.match(/^\s*/)[0] + (/\b(then|do|else|repeat)\s*$|\bfunction\b[^)]*\)\s*$|[{(]\s*$/.test(before) ? '  ' : ''));
+  }
+  escaped = e.key === 'Escape';
+});
+let leaving = false;
+addEventListener('beforeunload', e => { if (!leaving && [...document.querySelectorAll('.editor textarea')].some(t => t.value !== t.defaultValue)) e.preventDefault(); });
 
 // ---- files dropped anywhere on the page go into the form that takes them
 
@@ -209,4 +300,5 @@ if (url.searchParams.has('ok') || url.searchParams.has('err')) {
   history.replaceState(null, '', url);
 }
 document.querySelectorAll('.toast').forEach(dismiss);
+arrange();
 connect();

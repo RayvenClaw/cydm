@@ -196,6 +196,7 @@ form.card { max-width: 40rem; }
 .choice li + li { border-top: 1px solid var(--border); }
 .choice button { min-height: var(--control-h-sm); padding: 0 0.6rem; font-size: 0.8125rem; }
 #firmware form { margin: 1rem 0; }
+#upload > form { margin-bottom: 1rem; }
 .code { font: 600 1.25rem var(--mono); letter-spacing: 0.08em; }
 .table { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 table { width: 100%; border-collapse: collapse; }
@@ -208,6 +209,7 @@ td a { font-weight: 500; }
 .st.failure { color: var(--danger); background: var(--danger-bg); }
 .st.started { color: var(--accent-text); background: var(--accent-soft); }
 .detail { display: grid; grid-template-columns: minmax(0, 27rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.detail.workshop { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); }
 .detail.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 1rem; font-size: 0.8125rem; max-width: 30rem; }
 dt { color: var(--text-muted); }
@@ -225,13 +227,58 @@ dd { margin: 0; overflow-wrap: anywhere; }
 
 /* ---- the picture and the log; without scripts they refresh themselves in frames */
 iframe { border: 0; display: block; }
-#screen { display: block; max-width: 100%; height: auto; background: #0d1117; border-radius: var(--radius-sm); cursor: crosshair; }
+.screen { display: block; max-width: 100%; height: auto; background: #0d1117; border-radius: var(--radius-sm); }
+.screen.close { cursor: crosshair; }
 .tap { position: absolute; width: 1.5rem; height: 1.5rem; margin: -0.75rem; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #000; pointer-events: none; animation: tap 0.5s ease-out both; }
 @keyframes tap { from { transform: scale(0.3); } to { opacity: 0; } }
 pre.log { margin: 0; padding: 0.75rem; overflow: auto; font: 0.75rem / 1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .board { position: relative; width: fit-content; max-width: 100%; overflow: auto; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .board iframe { background: #0d1117; border-radius: var(--radius-sm); }
-.board + .actions { margin: 0.75rem 0 1rem; }
+.board ~ .actions { margin: 0.75rem 0 1rem; }
+.slider label { display: flex; align-items: center; gap: 0.75rem; }
+.slider label input[type="range"] { flex: 1; width: auto; margin: 0; }
+
+/* ---- all displays at a glance */
+.tabs { display: flex; gap: 2px; width: fit-content; margin-bottom: 1rem; padding: 3px; background: var(--surface-2); border-radius: var(--radius); }
+.tabs a { padding: 0.2rem 0.8rem; border-radius: calc(var(--radius) - 3px); color: var(--text-muted); text-decoration: none; font-weight: 500; }
+.tabs a.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.wall { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+.wall li { padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.wall li:has(:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.wall p.muted { margin: 0.1rem 0 0.35rem; }
+.face { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: #0d1117; border-radius: var(--radius-sm); }
+.face .screen { width: 100%; height: 100%; object-fit: contain; }
+.off { display: grid; justify-items: center; gap: 0.25rem; color: #a4a198; font-size: 0.8125rem; }
+.off .icon { width: 2rem; height: 2rem; }
+.line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 0.5rem; margin-top: 0.6rem; }
+.line label.inline { margin: 0; }
+.line a { color: var(--text); text-decoration: none; }
+#together { position: sticky; top: 0.75rem; z-index: 1; max-width: none; padding: 0.75rem var(--pad); box-shadow: var(--shadow-sm); }
+#together label { flex: 0 1 16rem; margin: 0; }
+#together.idle :not(#all) { display: none; }
+#together.idle { position: static; padding: 0; border: 0; background: none; box-shadow: none; }
+
+/* ---- the editor: a see-through field in front of its own text in colour, in exactly the same place */
+.editor { --gutter: 3.25rem; position: relative; margin-bottom: 0.75rem; background: var(--surface); border-radius: var(--radius); }
+.editor .source { display: block; margin: 0; }
+.editor pre { position: absolute; inset: 0; margin: 0; border: 1px solid transparent; overflow: hidden; pointer-events: none; counter-reset: line; }
+.editor :is(pre, .source) { font: 0.8125rem / 1.5 var(--mono) !important; white-space: pre; tab-size: 2; padding: 0.5rem 0.75rem; }
+/* Room for the scroll bars, which only the field has. */
+.editor pre::after { content: ""; display: block; width: calc(100% + 4rem); height: 4rem; }
+.editor span { counter-increment: line; }
+.editor span::before { content: counter(line); display: inline-block; width: 2rem; margin-left: calc(-1 * var(--gutter) + 0.5rem); margin-right: 0.75rem; text-align: right; color: var(--text-muted); opacity: 0.7; }
+.editor i { font-style: normal; }
+.editor .comment { color: var(--text-muted); }
+.editor .text { color: var(--ok); }
+.editor .word { color: var(--accent-text); }
+.editor .number { color: var(--warn); }
+.editor .api { color: light-dark(#6a3fa0, #c3a3ec); }
+@media (scripting: enabled) {
+  .editor :is(pre, .source) { padding-left: var(--gutter); }
+  .editor .source { position: relative; background: none; color: transparent; caret-color: var(--text); }
+  .editor .source::selection { color: transparent; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+}
+@media (forced-colors: active) { .editor pre { display: none; } .editor .source { color: CanvasText; } }
 .log { width: 100%; height: 16rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .frame { background: none; overflow: hidden; }
 .frame input { display: block; padding: 0; border: 0; border-radius: 0; cursor: crosshair; }
@@ -240,7 +287,7 @@ pre.log { margin: 0; padding: 0.75rem; overflow: auto; font: 0.75rem / 1.55 var(
 .source { font: 0.8125rem / 1.5 var(--mono) !important; white-space: pre; overflow: auto; width: 100%; margin-bottom: 0.75rem; }
 
 @media (max-width: 1000px) {
-  .detail, .detail.even { grid-template-columns: minmax(0, 1fr); }
+  .detail, .detail.even, .detail.workshop { grid-template-columns: minmax(0, 1fr); }
 }
 /* ---- phones: the sections fit into one bar with the icon above the name; each display is reached from the list */
 @media (max-width: 760px) {

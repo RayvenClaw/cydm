@@ -1,7 +1,8 @@
 // Copyright (C) 2026 RayvenClaw
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keeps open pages up to date. The browser says over a WebSocket which page it shows and gets that page again
-//! whenever it changes, and the picture of the display on it. app.js puts both in place.
+//! whenever it changes, and the pictures of the displays on it, each after the 12 characters of the display's ID.
+//! app.js puts both in place.
 
 use crate::{App, pages, web};
 use axum::body::Bytes;
@@ -20,6 +21,8 @@ const SETTLE: Duration = Duration::from_millis(100);
 /// Texts like "5 min ago" change by themselves. The ping also keeps proxies from closing the connection.
 const IDLE: Duration = Duration::from_secs(30);
 const PICTURE: Duration = Duration::from_secs(2);
+/// Sending a picture stops a display for a moment, so many of them have to do with fewer.
+const OVERVIEW: Duration = Duration::from_secs(15);
 /// app.js then loads the page again, which leads to the login.
 const LOGGED_OUT: u16 = 4401;
 
@@ -48,35 +51,41 @@ fn render(app: &App, view: &str) -> Option<String> {
 struct Watch {
     app: Arc<App>,
     id: String,
+    /// The one display somebody works with, not one of many in the overview.
+    close: bool,
     again: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Watch {
-    fn new(app: &Arc<App>, id: &str, to: mpsc::Sender<Bytes>) -> Watch {
-        *app.watched.lock().unwrap().entry(id.to_owned()).or_default() += 1;
-        if let Some(l) = app.live(id) {
-            l.wake.notify_one();
+    fn new(app: &Arc<App>, id: &str, close: bool, to: mpsc::Sender<Bytes>) -> Watch {
+        if close {
+            *app.watched.lock().unwrap().entry(id.to_owned()).or_default() += 1;
+            if let Some(l) = app.live(id) {
+                l.wake.notify_one();
+            }
         }
         let again = Arc::new(Notify::new());
         let (hub, dev, now) = (app.clone(), id.to_owned(), again.clone());
+        let pause = if close { PICTURE } else { OVERVIEW };
         let task = tokio::spawn(async move {
             let mut last = Bytes::new();
-            let mut age = PICTURE / 2;
+            let mut age = pause / 2;
             loop {
                 if let Some(l) = hub.live(&dev)
                     && let Some(bmp) = l.screen_within(age).await
                     && bmp != last
                 {
-                    last = bmp.clone();
-                    if to.send(bmp).await.is_err() {
+                    let message = [dev.as_bytes(), &bmp].concat();
+                    last = bmp;
+                    if to.send(message.into()).await.is_err() {
                         return;
                     }
                 }
-                age = tokio::select! { _ = sleep(PICTURE) => PICTURE / 2, _ = now.notified() => Duration::ZERO };
+                age = tokio::select! { _ = sleep(pause) => pause / 2, _ = now.notified() => Duration::ZERO };
             }
         });
-        Watch { app: app.clone(), id: id.to_owned(), again, task }
+        Watch { app: app.clone(), id: id.to_owned(), close, again, task }
     }
 
     fn tap(&self, x: u16, y: u16) {
@@ -94,6 +103,9 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         self.task.abort();
+        if !self.close {
+            return;
+        }
         let mut all = self.app.watched.lock().unwrap();
         if let Some(n) = all.get_mut(&self.id) {
             *n -= 1;
@@ -108,7 +120,7 @@ impl Drop for Watch {
 pub async fn serve(app: Arc<App>, mut ws: WebSocket, session: Option<String>) {
     let mut changed = app.changed.subscribe();
     let (tx, mut pictures) = mpsc::channel(1);
-    let mut watch: Option<Watch> = None;
+    let mut watches: Vec<Watch> = Vec::new();
     let (mut view, mut sent) = (String::new(), String::new());
     let mut due: Option<Instant> = None;
     let mut idle = interval(IDLE);
@@ -123,11 +135,17 @@ pub async fn serve(app: Arc<App>, mut ws: WebSocket, session: Option<String>) {
                             sent.clear();
                         }
                         due = Some(Instant::now());
-                        let shown = view.split('?').next().and_then(|p| p.strip_prefix("/d/")).filter(|id| !id.contains('/') && v["visible"] == true);
-                        if watch.as_ref().map(|w| w.id.as_str()) != shown {
-                            watch = shown.map(|id| Watch::new(&app, id, tx.clone()));
+                    } else if let Some(wanted) = v["screens"].as_object() {
+                        // By ID, with true for the one to follow closely.
+                        watches.retain(|w| wanted.get(&w.id).is_some_and(|close| *close == w.close));
+                        for (id, close) in wanted {
+                            if !watches.iter().any(|w| w.id == *id) && app.data.lock().unwrap().devices.contains_key(id) {
+                                watches.push(Watch::new(&app, id, *close == true, tx.clone()));
+                            }
                         }
-                    } else if let (Some(w), Some(x), Some(y)) = (&watch, v["tap"][0].as_u64(), v["tap"][1].as_u64()) {
+                    } else if let (Some(id), Some(x), Some(y)) = (v["tap"].as_str(), v["x"].as_u64(), v["y"].as_u64())
+                        && let Some(w) = watches.iter().find(|w| w.id == id)
+                    {
                         w.tap(x.min(4095) as u16, y.min(4095) as u16);
                     }
                 }

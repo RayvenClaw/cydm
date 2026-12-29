@@ -22,8 +22,14 @@ struct Hub {
 
 impl Hub {
     async fn start() -> Hub {
+        Hub::start_with("").await
+    }
+
+    /// `latest` is where it looks for the newest firmware.
+    async fn start_with(latest: &str) -> Hub {
         let dir = std::env::temp_dir().join(format!("cydm-hub-{}", store::hex(&rand::random::<[u8; 8]>())));
-        let app = App::new(dir, "secret".into()).unwrap();
+        let mut app = App::new(dir, "secret".into()).unwrap();
+        Arc::get_mut(&mut app).unwrap().latest = latest.to_owned();
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
         tokio::spawn(web::serve(l, app.clone()));
@@ -473,7 +479,8 @@ async fn lists_can_be_searched() {
 
     // Page, what it lists, what it leaves out. The menu names every display, so rows are told apart by their markup.
     for (path, yes, no) in [
-        ("/?q=PING+kit", "<td><a href=\"/d/5c013b000001\"", "<td><a href=\"/d/5c013b000002\""),
+        ("/?q=PING+kit", "id=\"card-5c013b000001\"", "id=\"card-5c013b000002\""),
+        ("/?list=1&q=PING+kit", "<td><a href=\"/d/5c013b000001\"", "<td><a href=\"/d/5c013b000002\""),
         ("/plugins?q=desk+shows", "href=\"/plugins/weather\"", "href=\"/plugins/ping\""),
         ("/schedules?q=mon+07%3A05", "07:05 Restart", "22:00 Show"),
         ("/activity?q=kitchen+updated", "Updated to 2.0.0", "Restarted: crash"),
@@ -541,22 +548,28 @@ async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
     assert!(open(&hub, &[]).await.is_err());
     assert!(open(&hub, &[("Cookie", cookie), ("Origin", "http://127.0.0.1:1")]).await.is_err());
     let mut ws = open(&hub, &[("Cookie", cookie), ("Origin", &origin)]).await.unwrap();
-    let show = |path: &str, visible: bool| Message::Text(json!({"view": path, "visible": visible}).to_string().into());
+    let show = |path: &str| Message::Text(json!({"view": path}).to_string().into());
+    let screens = |v: Value| Message::Text(json!({"screens": v}).to_string().into());
 
     // The list notices a display that connects, without the message of an action
-    ws.send(show("/?ok=Hello", true)).await.unwrap();
+    ws.send(show("/?ok=Hello")).await.unwrap();
     assert!(!page(&mut ws, "Offline").await.contains("Hello"));
     let first = connect();
     page(&mut ws, "Online").await;
 
     // Its page gets the picture, and what changes on the display itself; a tap goes the other way
     let to = format!("/d/{ID}");
-    ws.send(show(&to, true)).await.unwrap();
-    next(&mut ws, "picture", |m| matches!(m, Message::Binary(b) if b.ends_with(b"picture"))).await;
+    ws.send(screens(json!({ID: false, "5c013b00000f": true}))).await.unwrap();
+    let shot = |m: &Message| matches!(m, Message::Binary(b) if b.starts_with(ID.as_bytes()) && b.ends_with(b"picture"));
+    next(&mut ws, "small picture", shot).await;
+    assert!(hub.app.watched.lock().unwrap().is_empty(), "the overview does not hurry a display");
+    ws.send(show(&to)).await.unwrap();
+    ws.send(screens(json!({ID: true}))).await.unwrap();
+    next(&mut ws, "picture", shot).await;
     assert_eq!(hub.app.watched.lock().unwrap().get(ID), Some(&1));
     state.lock().unwrap()["device"]["name"] = "Bench".into();
     page(&mut ws, "<title>Bench").await;
-    ws.send(Message::Text(r#"{"tap":[12,34]}"#.into())).await.unwrap();
+    ws.send(Message::Text(json!({"tap": ID, "x": 12, "y": 34}).to_string().into())).await.unwrap();
     until("tap", || has("POST /api/tap x=12&y=34")).await;
 
     // Plugins: from the library, uploaded, refused and dismissed
@@ -609,11 +622,94 @@ async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
     until("the chosen version", || has(&format!("/device/firmware/{sha}"))).await;
 
     // Nobody looks any more, and the end of the login ends the connection
-    ws.send(show(&to, false)).await.unwrap();
+    ws.send(screens(json!({}))).await.unwrap();
     until("unwatched", || hub.app.watched.lock().unwrap().is_empty()).await;
     hub.http("POST", "/logout", &format!("Cookie: {cookie}\r\n"), b"").await;
     next(&mut ws, "close", |m| matches!(m, Message::Close(Some(c)) if u16::from(c.code) == 4401)).await;
     std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn several_displays_at_once_and_firmware_from_the_release() {
+    let mut bin = vec![0u8; 64];
+    bin[0] = 0xE9;
+    bin.extend_from_slice(b"CYDM-FIRMWARE-VERSION=2.0.0;");
+    // Another hub is the release server.
+    let release = Hub::start().await;
+    let sha = store::sha256(&bin);
+    std::fs::write(release.app.dir.join("firmware").join(&sha), &bin).unwrap();
+    let f = store::Firmware { version: "2.0.0".into(), size: bin.len(), added: 0 };
+    release.app.change(|d| d.firmware.insert(sha.clone(), f)).unwrap();
+    let hub = Hub::start_with(&format!("http://{}/device/firmware/{sha}", release.addr)).await;
+
+    let state = Arc::new(Mutex::new(json!({"version": "1.5.0", "uptime": 5000, "active": "", "device": {"name": "Desk"}, "plugins": []})));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let has = |s: &str| seen.lock().unwrap().iter().any(|l| l.contains(s));
+    let k = key(1);
+    let stored = |k: &SigningKey, version: &str| store::Device { key: public(k), state: json!({"version": version}), ..Default::default() };
+    hub.app
+        .change(|d| {
+            d.devices.insert(ID.into(), stored(&k, "1.5.0"));
+            d.devices.insert("5c013b000002".into(), stored(&key(2), "2.0.0"));
+        })
+        .unwrap();
+    let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+    tokio::spawn(async move { display(&a, Keys { present: Some(k.clone()), sign: k, token: None }, s, l).await });
+    until("state", || hub.app.data.lock().unwrap().devices[ID].state["active"] == "").await;
+
+    let both = format!("device={ID}&device=5c013b000002");
+    let r = hub.admin("/together", &format!("action=brightness&brightness=20&{both}")).await;
+    assert!(r.contains("Done%20on%201%20of%202%20displays"), "the other one is offline: {r}");
+    assert!(has(r#"POST /api/device  {"brightness":51}"#));
+    hub.admin("/together", &format!("action=home&{both}")).await;
+    assert!(has("POST /api/run id="));
+    hub.admin(&format!("/d/{ID}/brightness"), "brightness=99").await;
+    assert!(has(r#"POST /api/device  {"brightness":99}"#));
+    let refused = async |path: &str, form: &str| {
+        let h = "Authorization: Bearer secret\r\nContent-Type: application/x-www-form-urlencoded\r\n";
+        hub.http("POST", path, h, form.as_bytes()).await.1.contains("?err=")
+    };
+    assert!(refused("/together", "action=home").await && refused("/together", &format!("action=update&{both}")).await);
+
+    // Only the one with the older version is updated
+    assert!(hub.admin("/firmware/latest", "").await.contains("2%2E0%2E0"));
+    hub.admin("/together", &format!("action=update&{both}")).await;
+    assert_eq!(hub.app.rollout.lock().unwrap().as_ref().unwrap().items.len(), 1);
+    until("pull", || has(&format!("/device/firmware/{sha}"))).await;
+    for dir in [&hub.app.dir, &release.app.dir] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn one_step_from_the_release_to_the_display() {
+    let mut bin = vec![0u8; 64];
+    bin[0] = 0xE9;
+    bin.extend_from_slice(b"CYDM-FIRMWARE-VERSION=1.4.0;");
+    let release = Hub::start().await;
+    let sha = store::sha256(&bin);
+    std::fs::write(release.app.dir.join("firmware").join(&sha), &bin).unwrap();
+    let f = store::Firmware { version: "1.4.0".into(), size: bin.len(), added: 0 };
+    release.app.change(|d| d.firmware.insert(sha.clone(), f)).unwrap();
+    let hub = Hub::start_with(&format!("http://{}/device/firmware/{sha}", release.addr)).await;
+    let k = key(1);
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let state = Arc::new(Mutex::new(json!({"version": "1.5.0", "uptime": 5000, "device": {"name": "Desk"}, "plugins": []})));
+    hub.app.change(|d| d.devices.insert(ID.into(), store::Device { key: public(&k), ..Default::default() })).unwrap();
+    let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+    tokio::spawn(async move { display(&a, Keys { present: Some(k.clone()), sign: k, token: None }, s, l).await });
+    let is = |v: &str| hub.app.data.lock().unwrap().devices[ID].state["version"] == v;
+    until("state", || is("1.5.0")).await;
+    let h = "Authorization: Bearer secret\r\n";
+    let path = format!("/d/{ID}/latest");
+    assert!(hub.http("POST", &path, h, b"").await.1.contains("?err="), "no way back by accident");
+    state.lock().unwrap()["version"] = "1.3.0".into();
+    fleet::refresh(&hub.app, ID, &hub.app.live(ID).unwrap()).await.unwrap();
+    assert!(hub.http("POST", &path, h, b"").await.1.contains("?ok="));
+    until("pull", || seen.lock().unwrap().iter().any(|l| l.contains(&sha))).await;
+    for dir in [&hub.app.dir, &release.app.dir] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]

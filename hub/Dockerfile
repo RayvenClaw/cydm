@@ -18,6 +18,8 @@ FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/RayvenClaw/cydm" org.opencontainers.image.licenses="GPL-3.0-only"
 COPY --from=build /src/target/release/cydm-hub /cydm-hub
 COPY --from=build /doc /usr/share/doc/cydm-hub
+# To download the newest firmware from GitHub.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 # "repo" is the folder above this one, see compose.yaml.
 COPY --from=repo LICENSE-EXCEPTION /usr/share/doc/cydm-hub/
 COPY --from=repo --chmod=755 plugins/*.lua /plugins/

@@ -37,9 +37,9 @@ Every display has its own web GUI. See and tap its screen from the browser, add 
 
 ### The hub: all displays
 
-The displays connect to the hub, and you approve each one once. The hub then shows which are online, sends plugins and settings to several at a time, switches plugins or dims by schedule, and rolls out updates one display first.
+The displays connect to the hub, and you approve each one once. The hub then shows all their screens live, sends plugins and settings to several at a time, switches plugins or dims by schedule, and rolls out updates one display first.
 
-![CYD-M Hub: a new display waiting for approval, and the status of five others](wiki/images/hub-displays.png)
+![CYD-M Hub: a new display waiting for approval, and the live screens of the others](wiki/images/hub-displays.png)
 
 More pictures and all functions: [Hub](wiki/Hub.md).
 

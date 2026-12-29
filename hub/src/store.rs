@@ -133,6 +133,10 @@ pub fn version_key(v: &str) -> (Vec<u32>, bool, &str) {
     (numbers.split('.').map(|n| n.parse().unwrap_or(0)).collect(), early.is_empty(), early)
 }
 
+pub fn is_older(a: &str, b: &str) -> bool {
+    version_key(a) < version_key(b)
+}
+
 impl Device {
     pub fn name<'a>(&'a self, id: &'a str) -> &'a str {
         self.rename.as_deref().or(self.state["device"]["name"].as_str()).unwrap_or(id)
