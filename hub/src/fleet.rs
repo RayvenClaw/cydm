@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Connections to the displays, keeping their plugins in step with the library, and firmware rollouts.
 
-use crate::App;
 use crate::store::{Device, SMALL_PLUGIN, hex, now, sha256, valid_name};
+use crate::{App, pack};
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -16,6 +17,8 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 
 const POLL: Duration = Duration::from_secs(10);
+/// The same while no page is open. What has to be noticed then are errors, restarts and what a rotation has to turn.
+const POLL_ALONE: Duration = Duration::from_secs(30);
 /// The same while somebody looks at the display's page.
 const POLL_WATCHED: Duration = Duration::from_secs(2);
 const ANSWER: Duration = Duration::from_secs(30);
@@ -45,7 +48,7 @@ pub struct Live {
     /// Why a library plugin could not be installed, with the version that failed so it is not retried forever.
     pub errors: Mutex<HashMap<String, (String, String)>>,
     pub wake: Notify,
-    /// The last picture and its number, which the display uses to answer "unchanged".
+    /// The last picture, as a PNG, and its number, which the display uses to answer "unchanged".
     screen: Mutex<Option<(u32, Bytes)>>,
     /// When that was. Held while asking, so several open pages cost the display one picture.
     looked: tokio::sync::Mutex<Option<Instant>>,
@@ -87,10 +90,10 @@ impl Live {
         if r.body.is_empty() {
             return known.map(|(_, b)| b);
         }
-        let bmp = Bytes::from(r.body);
-        let number = bmp.get(6..10).map_or(0, |n| u32::from_le_bytes(n.try_into().unwrap()));
-        *self.screen.lock().unwrap() = (number != 0).then(|| (number, bmp.clone()));
-        Some(bmp)
+        let number = r.body.get(6..10).map_or(0, |n| u32::from_le_bytes(n.try_into().unwrap()));
+        let picture = Bytes::from(pack::png(&r.body).unwrap_or(r.body));
+        *self.screen.lock().unwrap() = (number != 0).then(|| (number, picture.clone()));
+        Some(picture)
     }
 
     /// The picture for an open page, at most this old.
@@ -101,9 +104,9 @@ impl Live {
         {
             return Some(b.clone());
         }
-        let bmp = self.screen().await;
+        let picture = self.screen().await;
         *looked = Some(Instant::now());
-        bmp
+        picture
     }
 
     async fn json(&self, path: &str, query: &str) -> Result<Value, String> {
@@ -338,7 +341,9 @@ async fn maintain(app: Arc<App>, id: String, live: Arc<Live>) {
                 let extra = lines.len().saturating_sub(200);
                 lines.drain(..extra);
                 drop(lines);
-                app.touch();
+                if app.watched(&id) {
+                    app.touch(); // only its own page shows the log
+                }
             }
             if sync(&app, &id, &live).await? {
                 refresh(&app, &id, &live).await?;
@@ -348,7 +353,11 @@ async fn maintain(app: Arc<App>, id: String, live: Arc<Live>) {
         if let Err(e) = round.await {
             eprintln!("{id}: {e}");
         }
-        let pause = if app.watched.lock().unwrap().contains_key(&id) { POLL_WATCHED } else { POLL };
+        let pause = match app.looking.load(Relaxed) {
+            _ if app.watched(&id) => POLL_WATCHED,
+            0 => POLL_ALONE,
+            _ => POLL,
+        };
         tokio::select! { _ = sleep(pause) => {}, _ = live.wake.notified() => {} }
     }
 }
@@ -357,6 +366,7 @@ pub async fn refresh(app: &App, id: &str, live: &Live) -> Result<(), String> {
     let rev = app.data.lock().unwrap().devices.get(id).and_then(|d| d.state["plugins_rev"].as_str().map(str::to_owned));
     let mut state = live.json("/api/state", &rev.map(|r| format!("plugins={r}")).unwrap_or_default()).await?;
     let mut token_done = false;
+    let mut changed = app.watched(id);
     let mut events = Vec::new();
     if let Some(d) = app.data.lock().unwrap().devices.get_mut(id) {
         events = news(d, &state);
@@ -368,11 +378,14 @@ pub async fn refresh(app: &App, id: &str, live: &Live) -> Result<(), String> {
         if state["plugins"].is_null() {
             state["plugins"] = d.state["plugins"].take();
         }
+        changed |= differs(&d.state, &state);
         d.state = state;
         d.last_seen = now();
         token_done = !d.key.is_empty() && !d.token_hash.is_empty() && d.state["uptime"].as_u64() > Some(TOKEN_UPTIME);
     }
-    app.touch();
+    if changed {
+        app.touch();
+    }
     if token_done {
         app.change(|d| d.devices.get_mut(id).map(|d| d.token_hash.clear()))?;
     }
@@ -380,6 +393,13 @@ pub async fn refresh(app: &App, id: &str, live: &Live) -> Result<(), String> {
         app.change(|d| events.into_iter().for_each(|(bad, text)| d.event(id, bad, text)))?;
     }
     Ok(())
+}
+
+/// Measurements change all the time. Unless somebody looks at this display, it is enough that pages renew them now and then.
+fn differs(old: &Value, new: &Value) -> bool {
+    const MEASURED: [&str; 5] = ["uptime", "rssi", "heap", "min_heap", "log"];
+    let (Some(a), Some(b)) = (old.as_object(), new.as_object()) else { return true };
+    a.len() != b.len() || b.iter().any(|(k, v)| !MEASURED.contains(&k.as_str()) && a.get(k) != Some(v))
 }
 
 /// What is worth remembering about the difference between the last known state and this one.

@@ -254,7 +254,7 @@ async fn a_display_from_first_contact_to_firmware_update() {
 
     // An unchanged picture is sent to the browser again without fetching it from the display
     for _ in 0..2 {
-        assert!(hub.admin(&format!("/d/{ID}/screen.bmp"), "GET").await.ends_with("picture"));
+        assert!(hub.admin(&format!("/d/{ID}/screen"), "GET").await.ends_with("picture"));
     }
 
     // Library to display, including a plugin the display refuses
@@ -764,6 +764,61 @@ async fn any_released_version_can_be_chosen() {
 
     // The list is still there after a restart
     assert_eq!(store::Data::load(&hub.app.dir).unwrap().releases.list.len(), 4);
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn only_what_matters_is_asked_for_and_sent() {
+    let hub = Hub::start().await;
+    let k = key(1);
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let state = Arc::new(Mutex::new(
+        json!({"version": "1.5.0", "uptime": 5000, "rssi": -50, "active": "", "device": {"name": "Desk"}, "plugins": []}),
+    ));
+    hub.app.change(|d| d.devices.insert(ID.into(), store::Device { key: public(&k), ..Default::default() })).unwrap();
+    let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+    tokio::spawn(async move { display(&a, Keys { present: Some(k.clone()), sign: k, token: None }, s, l).await });
+    let shown = |key: &str| hub.app.data.lock().unwrap().devices[ID].state[key].clone();
+    until("state", || shown("version") == "1.5.0").await;
+    sleep(Duration::from_millis(300)).await;
+
+    // A measurement alone is no reason to renew every open page, anything else is
+    let touched = || *hub.app.changed.borrow();
+    let live = hub.app.live(ID).unwrap();
+    let before = touched();
+    state.lock().unwrap()["rssi"] = json!(-70);
+    fleet::refresh(&hub.app, ID, &live).await.unwrap();
+    assert!(touched() == before && shown("rssi") == -70);
+    state.lock().unwrap()["active"] = json!("clock");
+    fleet::refresh(&hub.app, ID, &live).await.unwrap();
+    assert!(touched() > before);
+
+    // Opening a page asks the displays at once, however long the hub had left them alone
+    state.lock().unwrap()["active"] = json!("ping");
+    let mut ws = open(&hub, &[("Authorization", "Bearer secret")]).await.unwrap();
+    let text = |v: Value| Message::Text(v.to_string().into());
+    ws.send(text(json!({"view": "/", "parts": true}))).await.unwrap();
+    until("asked", || shown("active") == "ping").await;
+
+    // First the whole page, packed, then only what changed
+    let Message::Binary(b) = next(&mut ws, "page", |m| matches!(m, Message::Binary(_))).await else { unreachable!() };
+    let mut z = flate2::write::GzDecoder::new(Vec::new());
+    std::io::Write::write_all(&mut z, &b).unwrap();
+    let page = String::from_utf8(z.finish().unwrap()).unwrap();
+    assert!(page.contains("Desk") && b.len() * 2 < page.len());
+    state.lock().unwrap()["device"]["name"] = json!("Kitchen");
+    fleet::refresh(&hub.app, ID, &live).await.unwrap();
+    let change = next(&mut ws, "change", |m| matches!(m, Message::Text(t) if t.contains("Kitchen"))).await.into_text().unwrap();
+    assert!(change.starts_with("[[") && change.len() * 4 < page.len(), "{change}");
+
+    // A page in the background gets nothing and does not count
+    ws.send(text(json!({"view": "", "parts": true}))).await.unwrap();
+    until("alone", || hub.app.looking.load(std::sync::atomic::Ordering::Relaxed) == 0).await;
+    state.lock().unwrap()["device"]["name"] = json!("Hall");
+    fleet::refresh(&hub.app, ID, &live).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(500), next(&mut ws, "none", |m| matches!(m, Message::Text(_)))).await.is_err());
+    ws.send(text(json!({"view": "/", "parts": true}))).await.unwrap();
+    next(&mut ws, "caught up", |m| matches!(m, Message::Text(t) if t.starts_with("[[") && t.contains("Hall"))).await;
     std::fs::remove_dir_all(&hub.app.dir).unwrap();
 }
 

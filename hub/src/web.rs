@@ -4,7 +4,7 @@
 
 use crate::fleet::{self, Live};
 use crate::store::{self, Action, Firmware, Releases, Rotation, Schedule, now, sha256, valid_plugin_id};
-use crate::{App, clock, github, live, pages};
+use crate::{App, clock, github, live, pack, pages};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Form, Multipart, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -33,7 +33,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/d/{id}", get(device_page))
         .route("/d/{id}/live", get(live_page).post(tap))
         .route("/d/{id}/log", get(log_page))
-        .route("/d/{id}/screen.bmp", get(screen))
+        .route("/d/{id}/screen", get(screen))
         .route("/d/{id}/run", post(run_plugin))
         .route("/d/{id}/device", post(device_settings))
         .route("/d/{id}/name", post(rename))
@@ -84,9 +84,27 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/device/ws", get(device_socket))
         .route("/device/firmware/{sha}", get(device_firmware))
         .merge(admin)
+        .layer(middleware::from_fn(compress))
         .layer(middleware::from_fn(harden))
         .with_state(app);
     run(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
+}
+
+/// Pages, style and script, for browsers that can unpack them.
+async fn compress(req: Request, next: Next) -> Response {
+    let text = |h: &HeaderMap, k| h.get(k).and_then(|v: &header::HeaderValue| v.to_str().ok()).unwrap_or("").to_owned();
+    let able = text(req.headers(), header::ACCEPT_ENCODING).split(',').any(|e| e.trim() == "gzip");
+    let r = next.run(req).await;
+    let kind = text(r.headers(), header::CONTENT_TYPE);
+    if !able || !(kind.starts_with("text/") || kind == "image/svg+xml") {
+        return r;
+    }
+    let (mut head, body) = r.into_parts();
+    let Ok(all) = axum::body::to_bytes(body, usize::MAX).await else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    head.headers.remove(header::CONTENT_LENGTH);
+    head.headers.insert(header::CONTENT_ENCODING, "gzip".parse().unwrap());
+    head.headers.insert(header::VARY, "Accept-Encoding".parse().unwrap());
+    (head, pack::gzip(&all)).into_response()
 }
 
 // ---- access
@@ -303,7 +321,7 @@ async fn log_page(State(app): Hub, Path(id): Path<String>) -> Html<String> {
 async fn screen(State(app): Hub, Path(id): Path<String>) -> Response {
     let Some(l) = app.live(&id) else { return StatusCode::NOT_FOUND.into_response() };
     match l.screen_within(Duration::from_secs(2)).await {
-        Some(bmp) => ([(header::CONTENT_TYPE, "image/bmp")], bmp).into_response(),
+        Some(p) => ([(header::CONTENT_TYPE, if p.starts_with(b"BM") { "image/bmp" } else { "image/png" })], p).into_response(),
         None => StatusCode::BAD_GATEWAY.into_response(),
     }
 }
