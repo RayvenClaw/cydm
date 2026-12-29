@@ -3,7 +3,7 @@
 //! Routes, login and form handling.
 
 use crate::fleet::{self, Live};
-use crate::store::{self, Action, Firmware, Rotation, Schedule, now, sha256, valid_plugin_id};
+use crate::store::{self, Action, Firmware, Releases, Rotation, Schedule, now, sha256, valid_plugin_id};
 use crate::{App, clock, github, live, pages};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Form, Multipart, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -43,6 +43,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/d/{id}/firmware", post(upload_to_device))
         .route("/d/{id}/update", post(update_device))
         .route("/d/{id}/latest", post(latest_to_device))
+        .route("/d/{id}/releases", post(releases_for_device))
         .route("/d/{id}/brightness", post(brightness))
         .route("/d/{id}/plugins", post(upload_plugins_to_device))
         .route("/d/{id}/install", post(install_plugin))
@@ -64,6 +65,8 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/activity", get(activity_page))
         .route("/firmware", get(firmware_page).post(upload_firmware))
         .route("/firmware/latest", post(latest_firmware))
+        .route("/firmware/releases", post(check_releases))
+        .route("/firmware/release", post(get_release))
         .route("/firmware/{sha}/install", post(install_firmware))
         .route("/firmware/{sha}/delete", post(delete_firmware))
         .route("/logout", post(logout))
@@ -478,13 +481,26 @@ fn start_update(app: &Arc<App>, id: &str, sha: &str) -> Outcome {
 }
 
 async fn update_device(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
-    back(&format!("/d/{id}"), start_update(&app, &id, field(&f, "sha")))
+    let r = async {
+        online(&app, &id)?;
+        // The hash of a file that is here, or the tag of a release.
+        let version = field(&f, "version");
+        if app.data.lock().unwrap().firmware.contains_key(version) {
+            return start_update(&app, &id, version);
+        }
+        start_update(&app, &id, &fetch_firmware(&app, version).await?.0)
+    };
+    back(&format!("/d/{id}"), r.await)
+}
+
+async fn releases_for_device(State(app): Hub, Path(id): Path<String>) -> Response {
+    back(&format!("/d/{id}"), fetch_releases(&app).await)
 }
 
 async fn latest_to_device(State(app): Hub, Path(id): Path<String>) -> Response {
     let r = async {
         online(&app, &id)?;
-        let (sha, version) = fetch_firmware(&app).await?;
+        let (sha, version) = fetch_newest(&app).await?;
         let has = app
             .data
             .lock()
@@ -747,10 +763,33 @@ async fn receive_firmware(app: &App, mut form: Multipart) -> Result<(String, Str
     keep_firmware(app, &f.bytes().await.map_err(|e| e.body_text())?)
 }
 
-async fn fetch_firmware(app: &Arc<App>) -> Result<(String, String), String> {
-    let url = app.latest.clone();
-    let bin = tokio::task::spawn_blocking(move || github::download(&url)).await.map_err(|e| e.to_string())??;
+/// Asks GitHub which versions there are.
+async fn fetch_releases(app: &Arc<App>) -> Outcome {
+    let url = app.releases.clone();
+    let list = tokio::task::spawn_blocking(move || github::releases(&url)).await.map_err(|e| e.to_string())??;
+    let text = list.first().map_or("There are no versions on GitHub".into(), |r| format!("The newest version on GitHub is {}", r.version));
+    app.change(|d| d.releases = Releases { checked: now(), list })?;
+    Ok(text)
+}
+
+/// Downloads a release, unless its file is here already, and returns its hash and version.
+async fn fetch_firmware(app: &Arc<App>, tag: &str) -> Result<(String, String), String> {
+    let (release, kept) = {
+        let d = app.data.lock().unwrap();
+        let r = d.releases.list.iter().find(|r| r.tag == tag).ok_or("No such version")?;
+        (r.clone(), d.kept(r).cloned())
+    };
+    if let Some(sha) = kept {
+        return Ok((sha, release.version));
+    }
+    let bin = tokio::task::spawn_blocking(move || github::firmware(&release)).await.map_err(|e| e.to_string())??;
     keep_firmware(app, &bin)
+}
+
+async fn fetch_newest(app: &Arc<App>) -> Result<(String, String), String> {
+    fetch_releases(app).await?;
+    let tag = app.data.lock().unwrap().releases.list.iter().find(|r| !r.early).map(|r| r.tag.clone());
+    fetch_firmware(app, &tag.ok_or("There is no release on GitHub yet")?).await
 }
 
 fn keep_firmware(app: &App, bin: &[u8]) -> Result<(String, String), String> {
@@ -766,7 +805,15 @@ async fn upload_firmware(State(app): Hub, form: Multipart) -> Response {
 }
 
 async fn latest_firmware(State(app): Hub) -> Response {
-    back("/firmware", fetch_firmware(&app).await.map(|(_, version)| format!("The newest version is {version}. It is ready to install.")))
+    back("/firmware", fetch_newest(&app).await.map(|(_, version)| format!("The newest version is {version}. It is ready to install.")))
+}
+
+async fn check_releases(State(app): Hub) -> Response {
+    back("/firmware", fetch_releases(&app).await)
+}
+
+async fn get_release(State(app): Hub, Form(f): Fields) -> Response {
+    back("/firmware", fetch_firmware(&app, field(&f, "tag")).await.map(|(_, version)| format!("Version {version} is ready to install")))
 }
 
 async fn install_firmware(State(app): Hub, Path(sha): Path<String>, Form(f): Fields) -> Response {

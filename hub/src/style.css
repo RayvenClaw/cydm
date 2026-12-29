@@ -195,7 +195,9 @@ form.card { max-width: 40rem; }
 .choice li { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.6rem 0; }
 .choice li + li { border-top: 1px solid var(--border); }
 .choice button { min-height: var(--control-h-sm); padding: 0 0.6rem; font-size: 0.8125rem; }
-#firmware form { margin: 1rem 0; }
+#firmware form, #firmware .row { margin: 1rem 0; }
+#firmware .row form { margin: 0; }
+#releases .choice li > :last-child { flex: none; }
 #upload > form { margin-bottom: 1rem; }
 .code { font: 600 1.25rem var(--mono); letter-spacing: 0.08em; }
 .table { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }

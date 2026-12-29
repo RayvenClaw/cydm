@@ -24,6 +24,9 @@ pub struct Data {
     /// What happened to the displays, oldest first.
     #[serde(default)]
     pub events: VecDeque<Event>,
+    /// The released versions, as of the last time somebody asked for them.
+    #[serde(default)]
+    pub releases: Releases,
     /// Plugins that come with the hub. It restores them at every start.
     #[serde(skip)]
     pub bundled: BTreeSet<String>,
@@ -108,6 +111,29 @@ pub struct Firmware {
     pub added: u64,
 }
 
+#[derive(Serialize, Deserialize, Default)]
+pub struct Releases {
+    /// 0 if nobody has asked yet.
+    pub checked: u64,
+    /// Newest first.
+    pub list: Vec<Release>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Release {
+    pub tag: String,
+    pub version: String,
+    /// Such as 2026-12-28.
+    pub date: String,
+    pub page: String,
+    /// Marked as a pre-release.
+    pub early: bool,
+    pub size: usize,
+    pub url: String,
+    /// GitHub has none for files from before mid-2025.
+    pub sha: Option<String>,
+}
+
 pub struct About<'a> {
     pub name: &'a str,
     pub version: &'a str,
@@ -179,6 +205,11 @@ impl Data {
         let newest = self.firmware.iter().max_by_key(|(_, f)| version_key(&f.version))?;
         let has = d.state["version"].as_str()?;
         (version_key(&newest.1.version) > version_key(has)).then_some(newest)
+    }
+
+    /// The hash of a released version whose file is here.
+    pub fn kept(&self, r: &Release) -> Option<&String> {
+        self.firmware.iter().find(|(sha, f)| r.sha.as_ref().map_or(f.version == r.version, |s| s == *sha)).map(|(sha, _)| sha)
     }
 
     pub fn event(&mut self, device: &str, bad: bool, text: String) {

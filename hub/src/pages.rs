@@ -6,7 +6,7 @@
 use crate::App;
 use crate::clock::{History, SAMPLE};
 use crate::fleet::{BAD_RESTARTS, Progress};
-use crate::store::{Action, Data, Device, Event, SMALL_PLUGIN, now, sha256, version_key};
+use crate::store::{Action, Data, Device, Event, SMALL_PLUGIN, is_older, now, sha256, version_key};
 use axum::response::Html;
 use maud::{DOCTYPE, Html as Markup, html};
 use serde_json::Value;
@@ -615,8 +615,14 @@ fn device_firmware(app: &App, data: &Data, id: &str, d: &Device, on: bool) -> Ma
     let busy = running && mine.is_some_and(|(_, p)| matches!(p, Progress::Waiting | Progress::Updating));
     let has = text(&d.state["version"]);
     let update = data.update_for(d);
-    let mut others: Vec<_> = data.firmware.iter().filter(|(_, f)| f.version != has).collect();
-    others.sort_by_key(|(_, f)| std::cmp::Reverse(version_key(&f.version)));
+    // What is here, and what the hub would have to download first.
+    let mut others: Vec<(&str, &str, &str)> = data.firmware.iter().map(|(sha, f)| (f.version.as_str(), sha.as_str(), "")).collect();
+    let missing = data.releases.list.iter().filter(|r| data.kept(r).is_none());
+    others.extend(missing.map(|r| (r.version.as_str(), r.tag.as_str(), if r.early { ", pre-release on GitHub" } else { ", on GitHub" })));
+    others.retain(|(v, ..)| *v != has);
+    others.sort_by_key(|(v, ..)| std::cmp::Reverse(version_key(v)));
+    // Not a pre-release, unless the display has a newer version than all others.
+    let best = others.iter().position(|(v, _, from)| !from.contains("pre-release") && !is_older(v, has)).unwrap_or(0);
     html! {
         section #firmware {
             h2 { "Firmware" }
@@ -629,11 +635,14 @@ fn device_firmware(app: &App, data: &Data, id: &str, d: &Device, on: bool) -> Ma
                 @else {
                     @if !others.is_empty() {
                         form.row method="post" action={ "/d/" (id) "/update" } {
-                            label { "Version" select name="sha" { @for (sha, f) in &others { option value=(sha) { (f.version) @if version_key(&f.version) < version_key(has) { " (older)" } } } } }
-                            button.primary[update.is_some()] { "Install" }
+                            label { "Version" select name="version" { @for (i, (v, key, from)) in others.iter().enumerate() { option value=(key) selected[i == best] { (v) @if is_older(v, has) { " (older)" } (from) } } } }
+                            button.primary[update.is_some()] data-busy="Starting" { "Install" }
                         }
                     }
-                    form method="post" action={ "/d/" (id) "/latest" } { button.primary[update.is_none()] data-busy="Downloading" { (icon("firmware")) "Install the newest release from GitHub" } }
+                    div.row {
+                        form method="post" action={ "/d/" (id) "/latest" } { button.primary[update.is_none()] data-busy="Downloading" { (icon("firmware")) "Install the newest release from GitHub" } }
+                        form method="post" action={ "/d/" (id) "/releases" } { button data-busy="Asking GitHub" { @if data.releases.checked == 0 { "Choose another version from GitHub" } @else { "Look for new versions" } } }
+                    }
                     form.row method="post" enctype="multipart/form-data" action={ "/d/" (id) "/firmware" } data-drop=".bin" {
                         label { "Or a firmware.bin of your own, also by dropping it here" input type="file" name="file" accept=".bin" required; }
                         button { "Upload and install" }
@@ -1082,6 +1091,36 @@ fn trial(app: &App, data: &Data, id: &str, q: &Query) -> Markup {
 
 // ---- firmware
 
+fn releases(data: &Data) -> Markup {
+    let r = &data.releases;
+    html! {
+        section #releases {
+            h2 { "Versions on GitHub" }
+            div.card {
+                div.row {
+                    form method="post" action="/firmware/latest" { button.primary data-busy="Downloading" { (icon("firmware")) "Get the newest release" } }
+                    form method="post" action="/firmware/releases" { button data-busy="Asking GitHub" { @if r.checked == 0 { "Show all versions" } @else { "Look for new versions" } } }
+                }
+                @if r.checked != 0 {
+                    ul.choice {
+                        @for r in &r.list {
+                            li id={ "r-" (r.tag) } {
+                                div {
+                                    b { (r.version) } @if r.early { " " span.st { "Pre-release" } }
+                                    p.muted { (r.date) ", " (r.size / 1024) " KB, " a href=(r.page) target="_blank" rel="noreferrer" aria-label={ "What is new in " (r.version) } { "What is new" } }
+                                }
+                                @if let Some(sha) = data.kept(r) { a href={ "#f-" (sha) } { "On the hub" } }
+                                @else { form method="post" action="/firmware/release" { button name="tag" value=(r.tag) data-busy="Downloading" aria-label={ "Download " (r.version) } { "Download" } } }
+                            }
+                        }
+                    }
+                    p.muted { @if r.list.is_empty() { "None yet. " } "Last asked " (ago(r.checked)) "." }
+                }
+            }
+        }
+    }
+}
+
 pub fn firmware(app: &App, q: &Query) -> Html<String> {
     let data = app.data.lock().unwrap();
     let rollout = app.rollout.lock().unwrap();
@@ -1111,6 +1150,7 @@ pub fn firmware(app: &App, q: &Query) -> Html<String> {
                     }
                 }
             }
+            (releases(&data))
             @for (sha, f) in list {
                 section id={ "f-" (sha) } {
                     h2 { "Version " (f.version) }
@@ -1126,10 +1166,9 @@ pub fn firmware(app: &App, q: &Query) -> Html<String> {
                 }
             }
             section #upload {
-                h2 { "Add a version" }
-                form method="post" action="/firmware/latest" { button.primary data-busy="Downloading" { (icon("firmware")) "Get the newest release from GitHub" } }
+                h2 { "Add your own" }
                 form.card method="post" enctype="multipart/form-data" data-drop=".bin" {
-                    label { "Or a firmware.bin of your own, also by dropping it on this page" input type="file" name="file" accept=".bin" required; }
+                    label { "A firmware.bin, also by dropping it on this page" input type="file" name="file" accept=".bin" required; }
                     button { "Upload firmware" }
                 }
             }

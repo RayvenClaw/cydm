@@ -37,8 +37,8 @@ pub struct App {
     pub changed: tokio::sync::watch::Sender<u64>,
     /// How many open pages show a display. While one does, the hub asks that display more often.
     pub watched: Mutex<HashMap<String, usize>>,
-    /// Where the newest firmware is.
-    pub latest: String,
+    /// Where the list of released versions is.
+    pub releases: String,
     /// How long a display must stay on its old version before an update counts as failed.
     pub settle: std::time::Duration,
     /// Held while a wrong password is being punished, so guesses cannot run in parallel.
@@ -60,7 +60,7 @@ impl App {
             password,
             changed: tokio::sync::watch::Sender::new(0),
             watched: Mutex::default(),
-            latest: github::LATEST.into(),
+            releases: github::RELEASES.into(),
             settle: std::time::Duration::from_secs(15),
             login: tokio::sync::Mutex::default(),
         }))
