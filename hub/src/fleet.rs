@@ -16,6 +16,8 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 
 const POLL: Duration = Duration::from_secs(10);
+/// The same while somebody looks at the display's page.
+const POLL_WATCHED: Duration = Duration::from_secs(2);
 const ANSWER: Duration = Duration::from_secs(30);
 const MAX_ANSWER: usize = 1024 * 1024;
 const MAX_PENDING: usize = 32;
@@ -45,6 +47,8 @@ pub struct Live {
     pub wake: Notify,
     /// The last picture and its number, which the display uses to answer "unchanged".
     screen: Mutex<Option<(u32, Bytes)>>,
+    /// When that was. Held while asking, so several open pages cost the display one picture.
+    looked: tokio::sync::Mutex<Option<Instant>>,
     /// What the rotation saw on screen last, and since when.
     pub turned: Mutex<(String, u64)>,
 }
@@ -87,6 +91,19 @@ impl Live {
         let number = bmp.get(6..10).map_or(0, |n| u32::from_le_bytes(n.try_into().unwrap()));
         *self.screen.lock().unwrap() = (number != 0).then(|| (number, bmp.clone()));
         Some(bmp)
+    }
+
+    /// The picture for an open page, at most this old.
+    pub async fn screen_within(&self, age: Duration) -> Option<Bytes> {
+        let mut looked = self.looked.lock().await;
+        if looked.is_some_and(|t| t.elapsed() < age)
+            && let Some((_, b)) = &*self.screen.lock().unwrap()
+        {
+            return Some(b.clone());
+        }
+        let bmp = self.screen().await;
+        *looked = Some(Instant::now());
+        bmp
     }
 
     async fn json(&self, path: &str, query: &str) -> Result<Value, String> {
@@ -186,9 +203,11 @@ pub async fn serve(app: Arc<App>, mut ws: WebSocket, login: Login) {
         errors: Mutex::default(),
         wake: Notify::new(),
         screen: Mutex::default(),
+        looked: Default::default(),
         turned: Mutex::default(),
     });
     app.live.lock().unwrap().insert(id.clone(), live.clone());
+    app.touch();
     println!("{id} connected");
     let keeper = tokio::spawn(maintain(app.clone(), id.clone(), live.clone()));
 
@@ -216,6 +235,8 @@ pub async fn serve(app: Arc<App>, mut ws: WebSocket, login: Login) {
     // A reconnect may already have taken this place.
     if all.get(&id).is_some_and(|l| Arc::ptr_eq(l, &live)) {
         all.remove(&id);
+        drop(all);
+        app.touch();
         println!("{id} disconnected");
     }
 }
@@ -260,6 +281,7 @@ async fn wait_for_approval(app: &App, ws: &mut WebSocket, login: &Login, key: &s
         let ip = login.ip.clone();
         pending.insert(id.to_owned(), Pending { ip, name, code, replaces, key: key.to_owned(), approved: approved.clone() });
     }
+    app.touch();
     println!("{id} is waiting for approval");
     let ok = ws.send(message(&json!({"hello": "pending"}), b"")).await.is_ok()
         && loop {
@@ -272,6 +294,8 @@ async fn wait_for_approval(app: &App, ws: &mut WebSocket, login: &Login, key: &s
     if pending.get(id).is_some_and(|p| Arc::ptr_eq(&p.approved, &approved)) {
         pending.remove(id);
     }
+    drop(pending);
+    app.touch();
     ok
 }
 
@@ -313,6 +337,8 @@ async fn maintain(app: Arc<App>, id: String, live: Arc<Live>) {
                 lines.extend(log["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_owned)));
                 let extra = lines.len().saturating_sub(200);
                 lines.drain(..extra);
+                drop(lines);
+                app.touch();
             }
             if sync(&app, &id, &live).await? {
                 refresh(&app, &id, &live).await?;
@@ -322,7 +348,8 @@ async fn maintain(app: Arc<App>, id: String, live: Arc<Live>) {
         if let Err(e) = round.await {
             eprintln!("{id}: {e}");
         }
-        tokio::select! { _ = sleep(POLL) => {}, _ = live.wake.notified() => {} }
+        let pause = if app.watched.lock().unwrap().contains_key(&id) { POLL_WATCHED } else { POLL };
+        tokio::select! { _ = sleep(pause) => {}, _ = live.wake.notified() => {} }
     }
 }
 
@@ -345,6 +372,7 @@ pub async fn refresh(app: &App, id: &str, live: &Live) -> Result<(), String> {
         d.last_seen = now();
         token_done = !d.key.is_empty() && !d.token_hash.is_empty() && d.state["uptime"].as_u64() > Some(TOKEN_UPTIME);
     }
+    app.touch();
     if token_done {
         app.change(|d| d.devices.get_mut(id).map(|d| d.token_hash.clear()))?;
     }
@@ -463,6 +491,7 @@ async fn sync(app: &App, id: &str, live: &Live) -> Result<bool, String> {
                 let r = send_plugin(app, id, live, &plugin, source).await?;
                 if r.status != 200 {
                     live.errors.lock().unwrap().insert(plugin, (hash, String::from_utf8_lossy(&r.body).into_owned()));
+                    app.touch();
                     continue;
                 }
                 if fresh {
@@ -475,6 +504,7 @@ async fn sync(app: &App, id: &str, live: &Live) -> Result<bool, String> {
                 if r.status != 200 {
                     let hash = app.data.lock().unwrap().plugins.get(&plugin).map(|p| p.hash.clone()).unwrap_or_default();
                     live.errors.lock().unwrap().insert(plugin.clone(), (hash, String::from_utf8_lossy(&r.body).into_owned()));
+                    app.touch();
                     continue;
                 }
                 app.change(|d| d.devices.get_mut(id).and_then(|d| d.installed.get_mut(&plugin)).map(|v| *v = rev))?;
@@ -548,6 +578,7 @@ pub fn start_rollout(app: &Arc<App>, sha: &str, ids: Vec<String>) -> Result<(), 
     *current =
         Some(Rollout { version: version.clone(), running: true, items: ids.iter().map(|i| (i.clone(), Progress::Waiting)).collect() });
     drop(current);
+    app.touch();
     let (app, sha) = (app.clone(), sha.to_owned());
     tokio::spawn(async move {
         let set = |n: usize, p: Progress| {
@@ -558,6 +589,7 @@ pub fn start_rollout(app: &Arc<App>, sha: &str, ids: Vec<String>) -> Result<(), 
             if let Some(r) = app.rollout.lock().unwrap().as_mut() {
                 r.items[n].1 = p;
             }
+            app.touch();
         };
         let work = |n: usize| {
             let (app, id, sha, version) = (app.clone(), ids[n].clone(), sha.clone(), version.clone());
@@ -567,6 +599,7 @@ pub fn start_rollout(app: &Arc<App>, sha: &str, ids: Vec<String>) -> Result<(), 
         if let Some(r) = app.rollout.lock().unwrap().as_mut() {
             r.running = false;
         }
+        app.touch();
     });
     Ok(())
 }

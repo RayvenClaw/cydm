@@ -4,6 +4,7 @@
 
 mod clock;
 mod fleet;
+mod live;
 mod pages;
 mod store;
 #[cfg(test)]
@@ -31,6 +32,10 @@ pub struct App {
     pub rollout: Mutex<Option<fleet::Rollout>>,
     pub history: Mutex<HashMap<String, clock::History>>,
     pub password: String,
+    /// Counts what the web interface may show differently now. Every open page waits for it.
+    pub changed: tokio::sync::watch::Sender<u64>,
+    /// How many open pages show a display. While one does, the hub asks that display more often.
+    pub watched: Mutex<HashMap<String, usize>>,
     /// How long a display must stay on its old version before an update counts as failed.
     pub settle: std::time::Duration,
     /// Held while a wrong password is being punished, so guesses cannot run in parallel.
@@ -50,6 +55,8 @@ impl App {
             rollout: Mutex::default(),
             history: Mutex::default(),
             password,
+            changed: tokio::sync::watch::Sender::new(0),
+            watched: Mutex::default(),
             settle: std::time::Duration::from_secs(15),
             login: tokio::sync::Mutex::default(),
         }))
@@ -63,8 +70,15 @@ impl App {
     pub fn change<T>(&self, f: impl FnOnce(&mut Data) -> T) -> Result<T, String> {
         let mut data = self.data.lock().unwrap();
         let out = f(&mut data);
-        data.save(&self.dir).map_err(|e| format!("Could not save: {e}"))?;
-        Ok(out)
+        let saved = data.save(&self.dir).map_err(|e| format!("Could not save: {e}"));
+        drop(data);
+        self.touch(); // also without saving: what changed is in effect
+        saved.map(|_| out)
+    }
+
+    /// Brings every open page up to date.
+    pub fn touch(&self) {
+        self.changed.send_modify(|n| *n += 1);
     }
 
     /// Lets every connected display compare itself with the library now instead of at the next poll.

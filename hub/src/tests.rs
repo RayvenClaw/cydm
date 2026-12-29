@@ -491,6 +491,131 @@ async fn lists_can_be_searched() {
     std::fs::remove_dir_all(&hub.app.dir).unwrap();
 }
 
+type Page = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+/// Opens the WebSocket of a page as a browser does.
+async fn open(hub: &Hub, headers: &[(&'static str, &str)]) -> Result<Page, tokio_tungstenite::tungstenite::Error> {
+    let mut req = format!("ws://{}/live", hub.addr).into_client_request().unwrap();
+    for (k, v) in headers {
+        req.headers_mut().insert(*k, v.parse().unwrap());
+    }
+    tokio_tungstenite::connect_async(req).await.map(|(ws, _)| ws)
+}
+
+/// The next message that `ok` accepts.
+async fn next(ws: &mut Page, what: &str, ok: impl Fn(&Message) -> bool) -> Message {
+    let found = async {
+        loop {
+            let m = ws.next().await.expect(what).expect(what);
+            if ok(&m) {
+                return m;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(8), found).await.unwrap_or_else(|_| panic!("timed out: {what}"))
+}
+
+async fn page(ws: &mut Page, with: &str) -> String {
+    next(ws, with, |m| matches!(m, Message::Text(t) if t.contains(with))).await.into_text().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
+    let hub = Hub::start().await;
+    let state = Arc::new(Mutex::new(json!({"version": "1.4.0", "uptime": 5000, "active": "", "rssi": -60, "heap": 100000,
+        "device": {"name": "Desk", "width": 320, "height": 240}, "plugins": []})));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let has = |s: &str| seen.lock().unwrap().iter().any(|l| l.contains(s));
+    let k = key(1);
+    hub.app.change(|d| d.devices.insert(ID.into(), store::Device { key: public(&k), ..Default::default() })).unwrap();
+    let connect = || {
+        let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+        let keys = Keys { present: Some(k.clone()), sign: k.clone(), token: None };
+        tokio::spawn(async move { display(&a, keys, s, l).await })
+    };
+
+    // Only for somebody logged in, and not for a page of another server that the browser sends the cookie to
+    let (_, r) = hub.http("POST", "/login", "Content-Type: application/x-www-form-urlencoded\r\n", b"password=secret").await;
+    let cookie = r.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap();
+    let origin = format!("http://{}", hub.addr);
+    assert!(open(&hub, &[]).await.is_err());
+    assert!(open(&hub, &[("Cookie", cookie), ("Origin", "http://127.0.0.1:1")]).await.is_err());
+    let mut ws = open(&hub, &[("Cookie", cookie), ("Origin", &origin)]).await.unwrap();
+    let show = |path: &str, visible: bool| Message::Text(json!({"view": path, "visible": visible}).to_string().into());
+
+    // The list notices a display that connects, without the message of an action
+    ws.send(show("/?ok=Hello", true)).await.unwrap();
+    assert!(!page(&mut ws, "Offline").await.contains("Hello"));
+    let first = connect();
+    page(&mut ws, "Online").await;
+
+    // Its page gets the picture, and what changes on the display itself; a tap goes the other way
+    let to = format!("/d/{ID}");
+    ws.send(show(&to, true)).await.unwrap();
+    next(&mut ws, "picture", |m| matches!(m, Message::Binary(b) if b.ends_with(b"picture"))).await;
+    assert_eq!(hub.app.watched.lock().unwrap().get(ID), Some(&1));
+    state.lock().unwrap()["device"]["name"] = "Bench".into();
+    page(&mut ws, "<title>Bench").await;
+    ws.send(Message::Text(r#"{"tap":[12,34]}"#.into())).await.unwrap();
+    until("tap", || has("POST /api/tap x=12&y=34")).await;
+
+    // Plugins: from the library, uploaded, refused and dismissed
+    hub.admin("/plugins/save", "id=ping&source=return+%7B+name+%3D+%22Pinger%22+%7D").await;
+    page(&mut ws, "aria-label=\"Install Pinger\"").await;
+    hub.admin(&format!("{to}/install"), "plugin=ping").await;
+    until("plugin", || has("POST /api/plugin id=ping")).await;
+    page(&mut ws, "from the library").await;
+    let upload = async |path: &str, name: &str, content: &[u8]| {
+        let mut form = format!("--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n").into_bytes();
+        form.extend_from_slice(content);
+        form.extend_from_slice(b"\r\n--B--\r\n");
+        hub.http("POST", path, "Authorization: Bearer secret\r\nContent-Type: multipart/form-data; boundary=B\r\n", &form).await.1
+    };
+    assert!(upload(&format!("{to}/plugins"), "bad.lua", b"oops").await.contains("?ok="));
+    page(&mut ws, "syntax error").await;
+    hub.admin(&format!("{to}/uninstall"), "plugin=bad").await;
+    until("dismissed", || has("DELETE /api/plugin id=bad")).await;
+    assert!(!hub.admin(&to, "GET").await.contains("syntax error"));
+    let (_, r) = hub
+        .http(
+            "POST",
+            &format!("{to}/install"),
+            "Authorization: Bearer secret\r\nContent-Type: application/x-www-form-urlencoded\r\n",
+            b"plugin=none",
+        )
+        .await;
+    assert!(r.contains("?err="));
+
+    // Firmware: uploaded and installed in one step, with its progress on the page
+    let bin = |v: &str| {
+        let mut b = vec![0u8; 64];
+        b[0] = 0xE9;
+        b.extend_from_slice(format!("CYDM-FIRMWARE-VERSION={v};").as_bytes());
+        b
+    };
+    assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.4.0")).await.contains("?err="), "it has that one");
+    assert!(upload("/firmware", "f.bin", &bin("1.5.0")).await.contains("?ok="));
+    page(&mut ws, "1.5.0 available").await;
+    assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.10.0")).await.contains("?ok="));
+    page(&mut ws, "Updating").await;
+    until("restart", || hub.app.live(ID).is_none()).await;
+    first.await.unwrap();
+    state.lock().unwrap()["version"] = "1.10.0".into();
+    connect();
+    let done = page(&mut ws, "Done").await;
+    assert!(!done.contains("available") && done.contains("1.5.0 (older)"));
+    let sha = store::sha256(&bin("1.5.0"));
+    hub.admin(&format!("{to}/update"), &format!("sha={sha}")).await;
+    until("the chosen version", || has(&format!("/device/firmware/{sha}"))).await;
+
+    // Nobody looks any more, and the end of the login ends the connection
+    ws.send(show(&to, false)).await.unwrap();
+    until("unwatched", || hub.app.watched.lock().unwrap().is_empty()).await;
+    hub.http("POST", "/logout", &format!("Cookie: {cookie}\r\n"), b"").await;
+    next(&mut ws, "close", |m| matches!(m, Message::Close(Some(c)) if u16::from(c.code) == 4401)).await;
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
 #[test]
 fn a_plugin_folder_may_contain_unusable_files() {
     let dir = std::env::temp_dir().join(format!("cydm-hub-{}", store::hex(&rand::random::<[u8; 8]>())));

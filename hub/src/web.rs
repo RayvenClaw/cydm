@@ -4,7 +4,7 @@
 
 use crate::fleet::{self, Live};
 use crate::store::{self, Action, Firmware, Rotation, Schedule, now, sha256, valid_plugin_id};
-use crate::{App, clock, pages};
+use crate::{App, clock, live, pages};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Form, Multipart, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -27,6 +27,7 @@ const KEEP: &str = "max-age=604800";
 pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io::Result<()> {
     let admin = Router::new()
         .route("/", get(fleet_page))
+        .route("/live", get(live_socket))
         .route("/approve/{id}", post(approve))
         .route("/d/{id}", get(device_page))
         .route("/d/{id}/live", get(live_page).post(tap))
@@ -38,6 +39,11 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
         .route("/d/{id}/restart", post(restart))
         .route("/d/{id}/rotation", post(rotation))
         .route("/d/{id}/forget", post(forget))
+        .route("/d/{id}/firmware", post(upload_to_device))
+        .route("/d/{id}/update", post(update_device))
+        .route("/d/{id}/plugins", post(upload_plugins_to_device))
+        .route("/d/{id}/install", post(install_plugin))
+        .route("/d/{id}/uninstall", post(uninstall_plugin))
         .route("/d/{id}/plugin/{plugin}", get(plugin_settings_page).post(plugin_settings))
         .route("/d/{id}/plugin/{plugin}/library", post(to_library))
         .route("/d/{id}/plugin/{plugin}/delete", post(delete_from_device))
@@ -62,6 +68,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
     let router = Router::new()
         .route("/login", get(|| async { pages::login(None) }).post(login))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css"), (header::CACHE_CONTROL, KEEP)], pages::STYLE) }))
+        .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript"), (header::CACHE_CONTROL, KEEP)], pages::SCRIPT) }))
         .route(
             "/favicon.svg",
             get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, KEEP)], include_str!("favicon.svg")) }),
@@ -77,7 +84,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io:
 
 // ---- access
 
-/// There is no JavaScript anywhere, so the browser may refuse all of it.
+/// The only script is app.js, so the browser may refuse every other one.
 async fn harden(req: Request, next: Next) -> Response {
     let same_site = same_origin(req.headers());
     if req.method() != Method::GET && !same_site {
@@ -85,7 +92,7 @@ async fn harden(req: Request, next: Next) -> Response {
     }
     let mut r = next.run(req).await;
     let h = r.headers_mut();
-    let csp = "default-src 'none'; style-src 'self'; img-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'";
+    let csp = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' blob:; frame-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'";
     h.insert(header::CONTENT_SECURITY_POLICY, csp.parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     h.insert(header::REFERRER_POLICY, "same-origin".parse().unwrap());
@@ -111,6 +118,10 @@ fn session_key(app: &App, cookie: &str) -> String {
     sha256(format!("{}\n{cookie}", app.password).as_bytes())
 }
 
+pub fn valid_session(app: &App, key: &str) -> bool {
+    app.data.lock().unwrap().sessions.get(key).is_some_and(|&until| until > now())
+}
+
 async fn password_ok(app: &App, given: &str) -> bool {
     let _one_at_a_time = app.login.lock().await;
     // Comparing hashes hides the length too.
@@ -122,8 +133,7 @@ async fn password_ok(app: &App, given: &str) -> bool {
 }
 
 async fn guard(State(app): Hub, req: Request, next: Next) -> Response {
-    let known = session(req.headers())
-        .is_some_and(|s| app.data.lock().unwrap().sessions.get(&session_key(&app, s)).is_some_and(|&until| until > now()));
+    let known = session(req.headers()).is_some_and(|s| valid_session(&app, &session_key(&app, s)));
     let bearer =
         req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::to_owned);
     let ok = known
@@ -161,6 +171,16 @@ async fn logout(State(app): Hub, h: HeaderMap) -> Response {
         let _ = app.change(|d| d.sessions.remove(&session_key(&app, s)));
     }
     ([(header::SET_COOKIE, "cydm_hub=; Path=/; Max-Age=0")], Redirect::to("/login")).into_response()
+}
+
+/// An open page. Opening a WebSocket is a GET, which harden() lets through, and the browser sends the cookie along
+/// from pages of other servers on the same host.
+async fn live_socket(State(app): Hub, h: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    if !same_origin(&h) {
+        return (StatusCode::FORBIDDEN, "This page is from another site").into_response();
+    }
+    let key = session(&h).map(|s| session_key(&app, s)).filter(|k| valid_session(&app, k));
+    ws.max_message_size(4096).on_upgrade(move |s| live::serve(app, s, key))
 }
 
 // ---- displays calling in
@@ -387,6 +407,68 @@ async fn delete_from_device(State(app): Hub, Path((id, plugin)): Path<(String, S
     back(&format!("/d/{id}"), r.await.map(|_| "Plugin deleted from this display".into()))
 }
 
+/// Installs plugins of the library. An offline display gets them when it is back.
+fn give(app: &App, id: &str, plugins: &[String]) -> Outcome {
+    let names = app.change(|d| {
+        if !d.devices.contains_key(id) {
+            return Err("No such display".to_owned());
+        }
+        if plugins.is_empty() || plugins.iter().any(|p| !d.plugins.contains_key(p)) {
+            return Err("No such plugin".into());
+        }
+        plugins.iter().for_each(|p| d.install(p, id, true));
+        Ok(plugins.iter().map(|p| d.about(p).name).collect::<Vec<_>>().join(", "))
+    })??;
+    let Some(l) = app.live(id) else { return Ok(format!("{names}: installed as soon as the display is back")) };
+    // One that was refused gets another try.
+    l.errors.lock().unwrap().retain(|p, _| !plugins.contains(p));
+    l.wake.notify_one();
+    Ok(format!("Installing {names}"))
+}
+
+async fn install_plugin(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
+    back(&format!("/d/{id}"), give(&app, &id, &[field(&f, "plugin").to_owned()]))
+}
+
+/// For one that is not on the display yet, or was refused.
+async fn uninstall_plugin(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
+    let plugin = field(&f, "plugin");
+    let r = app.change(|d| d.install(plugin, &id, false));
+    if let Some(l) = app.live(&id) {
+        l.errors.lock().unwrap().remove(plugin);
+        l.wake.notify_one();
+    }
+    back(&format!("/d/{id}"), r.map(|_| "The plugin is not installed".into()))
+}
+
+async fn upload_plugins_to_device(State(app): Hub, Path(id): Path<String>, form: Multipart) -> Response {
+    let r = async { give(&app, &id, &receive_plugins(&app, form).await?) };
+    back(&format!("/d/{id}"), r.await)
+}
+
+fn start_update(app: &Arc<App>, id: &str, sha: &str) -> Outcome {
+    online(app, id)?;
+    let (new, old) = {
+        let d = app.data.lock().unwrap();
+        let old = d.devices.get(id).and_then(|d| d.state["version"].as_str()).unwrap_or_default().to_owned();
+        (d.firmware.get(sha).ok_or("No such firmware")?.version.clone(), old)
+    };
+    if new == old {
+        return Err(format!("This display already has version {new}"));
+    }
+    fleet::start_rollout(app, sha, vec![id.to_owned()])?;
+    Ok(format!("Installing version {new}. This takes up to two minutes."))
+}
+
+async fn update_device(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
+    back(&format!("/d/{id}"), start_update(&app, &id, field(&f, "sha")))
+}
+
+async fn upload_to_device(State(app): Hub, Path(id): Path<String>, form: Multipart) -> Response {
+    let r = async { start_update(&app, &id, &receive_firmware(&app, form).await?.0) };
+    back(&format!("/d/{id}"), r.await)
+}
+
 // ---- library
 
 async fn library_page(State(app): Hub, Query(q): Query<HashMap<String, String>>) -> Html<String> {
@@ -404,19 +486,21 @@ fn store_plugin(app: &App, id: &str, source: String) -> Result<(), String> {
     Ok(())
 }
 
-async fn upload_plugins(State(app): Hub, mut form: Multipart) -> Response {
-    let r = async {
-        let mut names = Vec::new();
-        while let Some(f) = form.next_field().await.map_err(|e| e.body_text())? {
-            let name = f.file_name().unwrap_or_default().to_owned();
-            let Some(id) = name.strip_suffix(".lua") else { return Err("Choose .lua files".into()) };
-            let id = id.to_lowercase();
-            store_plugin(&app, &id, f.text().await.map_err(|e| e.body_text())?).map_err(|e| format!("{name}: {e}"))?;
-            names.push(id);
-        }
-        Ok(format!("Saved: {}", names.join(", ")))
-    };
-    back("/plugins", r.await)
+/// Saves uploaded .lua files in the library and returns their IDs.
+async fn receive_plugins(app: &App, mut form: Multipart) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    while let Some(f) = form.next_field().await.map_err(|e| e.body_text())? {
+        let name = f.file_name().unwrap_or_default().to_owned();
+        let Some(id) = name.strip_suffix(".lua") else { return Err("Choose .lua files".into()) };
+        let id = id.to_lowercase();
+        store_plugin(app, &id, f.text().await.map_err(|e| e.body_text())?).map_err(|e| format!("{name}: {e}"))?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+async fn upload_plugins(State(app): Hub, form: Multipart) -> Response {
+    back("/plugins", receive_plugins(&app, form).await.map(|ids| format!("Saved: {}", ids.join(", "))))
 }
 
 async fn save_plugin(State(app): Hub, Form(f): Fields) -> Response {
@@ -584,17 +668,19 @@ async fn firmware_page(State(app): Hub, Query(q): Query<HashMap<String, String>>
     pages::firmware(&app, &q)
 }
 
-async fn upload_firmware(State(app): Hub, mut form: Multipart) -> Response {
-    let r = async {
-        let f = form.next_field().await.map_err(|e| e.body_text())?.ok_or("Choose a firmware file")?;
-        let bin = f.bytes().await.map_err(|e| e.body_text())?;
-        let version = store::firmware_version(&bin)?;
-        let sha = sha256(&bin);
-        store::write_private(&app.dir.join("firmware").join(&sha), &bin).map_err(|e| format!("Could not save: {e}"))?;
-        app.change(|d| d.firmware.insert(sha, Firmware { version: version.clone(), size: bin.len(), added: now() }))?;
-        Ok(format!("Version {version} is ready to install"))
-    };
-    back("/firmware", r.await)
+/// Saves an uploaded firmware file and returns its hash and version.
+async fn receive_firmware(app: &App, mut form: Multipart) -> Result<(String, String), String> {
+    let f = form.next_field().await.map_err(|e| e.body_text())?.ok_or("Choose a firmware file")?;
+    let bin = f.bytes().await.map_err(|e| e.body_text())?;
+    let version = store::firmware_version(&bin)?;
+    let sha = sha256(&bin);
+    store::write_private(&app.dir.join("firmware").join(&sha), &bin).map_err(|e| format!("Could not save: {e}"))?;
+    app.change(|d| d.firmware.insert(sha.clone(), Firmware { version: version.clone(), size: bin.len(), added: now() }))?;
+    Ok((sha, version))
+}
+
+async fn upload_firmware(State(app): Hub, form: Multipart) -> Response {
+    back("/firmware", receive_firmware(&app, form).await.map(|(_, version)| format!("Version {version} is ready to install")))
 }
 
 async fn install_firmware(State(app): Hub, Path(sha): Path<String>, Form(f): Fields) -> Response {

@@ -108,6 +108,31 @@ pub struct Firmware {
     pub added: u64,
 }
 
+pub struct About<'a> {
+    pub name: &'a str,
+    pub version: &'a str,
+    pub description: &'a str,
+}
+
+/// `key = "text"` in the table a plugin returns, or else the first one anywhere in it.
+fn lua_text<'a>(source: &'a str, key: &str) -> Option<&'a str> {
+    let find = |s: &'a str| {
+        s.match_indices(key).find_map(|(at, _)| {
+            let word = s[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "_.".contains(c));
+            let rest = s[at + key.len()..].trim_start().strip_prefix('=')?.trim_start().strip_prefix('"')?;
+            (!word).then(|| rest.split(['"', '\n']).next()).flatten()
+        })
+    };
+    source.rfind("\nreturn").and_then(|at| find(&source[at..])).or_else(|| find(source))
+}
+
+/// Orders 1.9.0, 1.10.0-beta, 1.10.0.
+pub fn version_key(v: &str) -> (Vec<u32>, bool, &str) {
+    let v = v.split('+').next().unwrap_or(v);
+    let (numbers, early) = v.split_once('-').unwrap_or((v, ""));
+    (numbers.split('.').map(|n| n.parse().unwrap_or(0)).collect(), early.is_empty(), early)
+}
+
 impl Device {
     pub fn name<'a>(&'a self, id: &'a str) -> &'a str {
         self.rename.as_deref().or(self.state["device"]["name"].as_str()).unwrap_or(id)
@@ -137,8 +162,19 @@ impl Data {
         self.devices.values().filter_map(|d| d.plugin(id)).find(|p| p["hash"] == hash.as_str())
     }
 
-    pub fn plugin_name<'a>(&'a self, id: &'a str) -> &'a str {
-        self.describe(id).and_then(|p| p["name"].as_str()).unwrap_or(id)
+    /// How a library plugin introduces itself. Until a display has run it, this is read from its source.
+    pub fn about<'a>(&'a self, id: &'a str) -> About<'a> {
+        let (info, source) = (self.describe(id), self.plugins.get(id).map_or("", |p| &p.source));
+        let get = |key| info.map_or_else(|| lua_text(source, key), |p| p[key].as_str()).unwrap_or("");
+        let name = Some(get("name")).filter(|n| !n.is_empty()).unwrap_or(id);
+        About { name, version: get("version"), description: get("description") }
+    }
+
+    /// The newest firmware here, if this display has an older one.
+    pub fn update_for(&self, d: &Device) -> Option<(&String, &Firmware)> {
+        let newest = self.firmware.iter().max_by_key(|(_, f)| version_key(&f.version))?;
+        let has = d.state["version"].as_str()?;
+        (version_key(&newest.1.version) > version_key(has)).then_some(newest)
     }
 
     pub fn event(&mut self, device: &str, bad: bool, text: String) {
@@ -347,6 +383,34 @@ mod tests {
         assert!(firmware_version(&other_chip).is_err());
         assert!(firmware_version(&ok[..64]).is_err());
         assert!(firmware_version(b"hello").is_err());
+    }
+
+    #[test]
+    fn versions_are_compared_by_number() {
+        let sorted = ["1.0.9", "1.0.10-beta", "1.0.10", "1.1.0"];
+        assert!(sorted.is_sorted_by(|a, b| version_key(a) < version_key(b)));
+        let mut d = Data::default();
+        for v in ["1.0.9", "1.0.10"] {
+            d.firmware.insert(v.into(), Firmware { version: v.into(), size: 1, added: 0 });
+        }
+        let has = |v: &str| Device { state: serde_json::json!({"version": v}), ..Default::default() };
+        assert_eq!(d.update_for(&has("1.0.9")).unwrap().1.version, "1.0.10");
+        assert!(
+            d.update_for(&has("1.0.10")).is_none() && d.update_for(&has("2.0.0")).is_none() && d.update_for(&Device::default()).is_none()
+        );
+    }
+
+    #[test]
+    fn bundled_plugins_introduce_themselves_before_any_display_ran_them() {
+        let mut d = Data::default();
+        for (id, source) in plugin_files(Path::new("../plugins")).unwrap() {
+            d.put_plugin(&id, source);
+        }
+        for id in d.plugins.keys() {
+            let a = d.about(id);
+            assert!((a.name != id || id == "2048") && !a.version.is_empty() && !a.description.is_empty(), "{id}");
+        }
+        assert_eq!((d.about("sonarr").name, d.about("2048").version, d.about("none").name), ("Sonarr", "1.0", "none"));
     }
 
     #[test]
