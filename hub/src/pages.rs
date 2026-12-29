@@ -195,7 +195,7 @@ fn size(d: &Device) -> (u64, u64) {
 fn picture(id: &str, d: &Device, close: bool) -> Markup {
     let (w, h) = size(d);
     let alt = if close { "Current contents of the display. Click to tap." } else { "" };
-    html! { img.screen.js[close].close[close] id={ "screen-" (id) } data-screen=(id) src={ "/d/" (id) "/screen.bmp" } width=(w) height=(h) alt=(alt) draggable="false"; }
+    html! { img.screen.js[close].close[close] id={ "screen-" (id) } data-screen=(id) src={ "/d/" (id) "/screen" } width=(w) height=(h) alt=(alt) loading=[(!close).then_some("lazy")] draggable="false"; }
 }
 
 /// The screen to look at and tap.
@@ -856,7 +856,7 @@ pub fn live(app: &App, id: &str) -> Html<String> {
         4,
         html! {
             @if app.live(id).is_some() {
-                form method="post" action={ "/d/" (id) "/live" } { input type="image" src={ "/d/" (id) "/screen.bmp?" (now()) } alt="Current contents of the display. Click to tap."; }
+                form method="post" action={ "/d/" (id) "/live" } { input type="image" src={ "/d/" (id) "/screen?" (now()) } alt="Current contents of the display. Click to tap."; }
             } @else { p { "Offline" } }
         },
     )

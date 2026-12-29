@@ -13,9 +13,10 @@ pio run                              # .pio/build/cyd/firmware.bin
 test/plugins.sh                      # the plugins, on this computer; after `pio run`
 python3 test/smoke.py IP PASSWORD    # the firmware, on a device
 cd hub && cargo fmt --check && cargo test --locked
+python3 bench.py OLD NEW             # in hub/: traffic and processor time of two hub programs, 7 minutes
 ```
 
-The hub renders all pages itself. `hub/src/live.rs` sends an open page again when it changes, and `hub/src/app.js` puts it in place; elements that can appear or vanish need an `id` for that.
+The hub renders all pages itself. `hub/src/live.rs` sends an open page what changed on it, and `hub/src/app.js` puts that in place; elements that can appear or vanish need an `id` for that.
 
 `hub/src/tests.rs` runs the real server against a simulated display. The other half of the protocol is `src/hub.cpp`.
 

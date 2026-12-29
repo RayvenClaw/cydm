@@ -1,10 +1,10 @@
 // Copyright (C) 2026 RayvenClaw
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keeps open pages up to date. The browser says over a WebSocket which page it shows and gets that page again
-//! whenever it changes, and the pictures of the displays on it, each after the 12 characters of the display's ID.
+//! whenever it changes, after the first time only the parts that did, and the pictures of the displays on it, each after the 12 characters of the display's ID.
 //! app.js puts both in place.
 
-use crate::{App, pages, web};
+use crate::{App, pack, pages, web};
 use axum::body::Bytes;
 use axum::extract::Query;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -12,6 +12,7 @@ use axum::http::Uri;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, interval, sleep, sleep_until};
@@ -73,11 +74,11 @@ impl Watch {
             let mut age = pause / 2;
             loop {
                 if let Some(l) = hub.live(&dev)
-                    && let Some(bmp) = l.screen_within(age).await
-                    && bmp != last
+                    && let Some(picture) = l.screen_within(age).await
+                    && picture != last
                 {
-                    let message = [dev.as_bytes(), &bmp].concat();
-                    last = bmp;
+                    let message = [dev.as_bytes(), &picture].concat();
+                    last = picture;
                     if to.send(message.into()).await.is_err() {
                         return;
                     }
@@ -116,12 +117,33 @@ impl Drop for Watch {
     }
 }
 
+/// Counts a page that somebody has in view. One in a background tab is not.
+struct Look(Arc<App>);
+
+impl Look {
+    fn new(app: &Arc<App>) -> Look {
+        if app.looking.fetch_add(1, Relaxed) == 0 {
+            app.wake_all(); // nobody has asked the displays for a while
+        }
+        Look(app.clone())
+    }
+}
+
+impl Drop for Look {
+    fn drop(&mut self) {
+        self.0.looking.fetch_sub(1, Relaxed);
+    }
+}
+
 /// `session` is None for a script that sent the password itself.
 pub async fn serve(app: Arc<App>, mut ws: WebSocket, session: Option<String>) {
     let mut changed = app.changed.subscribe();
     let (tx, mut pictures) = mpsc::channel(1);
     let mut watches: Vec<Watch> = Vec::new();
     let (mut view, mut sent) = (String::new(), String::new());
+    // Whether the page can put changed parts in place, and unpack.
+    let mut parts = false;
+    let mut look = None;
     let mut due: Option<Instant> = None;
     let mut idle = interval(IDLE);
     loop {
@@ -130,10 +152,13 @@ pub async fn serve(app: Arc<App>, mut ws: WebSocket, session: Option<String>) {
                 Some(Ok(Message::Text(t))) => {
                     let v: Value = serde_json::from_str(&t).unwrap_or_default();
                     if let Some(to) = v["view"].as_str() {
-                        if view != to {
+                        parts = v["parts"] == true;
+                        // A page in the background asks for none. When it is back, it needs only what changed meanwhile.
+                        if !to.is_empty() && view != to {
                             view = to.to_owned();
                             sent.clear();
                         }
+                        look = if to.is_empty() { None } else { look.or_else(|| Some(Look::new(&app))) };
                         due = Some(Instant::now());
                     } else if let Some(wanted) = v["screens"].as_object() {
                         // By ID, with true for the one to follow closely.
@@ -152,8 +177,8 @@ pub async fn serve(app: Arc<App>, mut ws: WebSocket, session: Option<String>) {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 Some(Ok(_)) => {}
             },
-            Some(bmp) = pictures.recv() => {
-                if ws.send(Message::Binary(bmp)).await.is_err() { return }
+            Some(picture) = pictures.recv() => {
+                if ws.send(Message::Binary(picture)).await.is_err() { return }
             }
             _ = changed.changed() => due = due.or(Some(Instant::now() + SETTLE)),
             _ = idle.tick() => {
@@ -166,8 +191,14 @@ pub async fn serve(app: Arc<App>, mut ws: WebSocket, session: Option<String>) {
                     let _ = ws.send(Message::Close(Some(CloseFrame { code: LOGGED_OUT, reason: "Logged out".into() }))).await;
                     return;
                 }
-                if let Some(page) = render(&app, &view).filter(|p| *p != sent) {
-                    if ws.send(Message::Text(page.as_str().into())).await.is_err() { return }
+                if look.is_some()
+                    && let Some(page) = render(&app, &view).filter(|p| *p != sent) {
+                    let message = match sent.as_str() {
+                        _ if !parts => Message::Text(page.as_str().into()),
+                        "" => Message::Binary(pack::gzip(page.as_bytes()).into()),
+                        old => Message::Text(pack::changes(old, &page).to_string().into()),
+                    };
+                    if ws.send(message).await.is_err() { return }
                     sent = page;
                 }
             }

@@ -6,6 +6,7 @@ mod clock;
 mod fleet;
 mod github;
 mod live;
+mod pack;
 mod pages;
 mod store;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod web;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use store::Data;
 
@@ -37,6 +39,8 @@ pub struct App {
     pub changed: tokio::sync::watch::Sender<u64>,
     /// How many open pages show a display. While one does, the hub asks that display more often.
     pub watched: Mutex<HashMap<String, usize>>,
+    /// How many pages are open and in view. While there are none, the hub asks the displays less often.
+    pub looking: AtomicUsize,
     /// Where the list of released versions is.
     pub releases: String,
     /// How long a display must stay on its old version before an update counts as failed.
@@ -60,6 +64,7 @@ impl App {
             password,
             changed: tokio::sync::watch::Sender::new(0),
             watched: Mutex::default(),
+            looking: AtomicUsize::new(0),
             releases: github::RELEASES.into(),
             settle: std::time::Duration::from_secs(15),
             login: tokio::sync::Mutex::default(),
@@ -78,6 +83,11 @@ impl App {
         drop(data);
         self.touch(); // also without saving: what changed is in effect
         saved.map(|_| out)
+    }
+
+    /// Whether somebody works with this display.
+    pub fn watched(&self, id: &str) -> bool {
+        self.watched.lock().unwrap().contains_key(id)
     }
 
     /// Brings every open page up to date.

@@ -64,11 +64,20 @@ function say(text, bad) {
 let socket, tries = 0, timer;
 const view = () => location.pathname + location.search;
 const tell = o => socket?.readyState === WebSocket.OPEN && (socket.send(JSON.stringify(o)), true);
-const show = () => { tell({ view: view() }); screens(true); };
-// Which pictures the page has room for. The one that can be tapped is followed closely.
+// Nothing for a page in the background: it catches up when it is looked at.
+const show = () => { tell({ view: document.hidden ? '' : view(), parts: !!window.DecompressionStream }); screens(true); };
+// Which pictures are in view, or nearly. The one that can be tapped is followed closely.
 let shown = '';
+const near = new Set();
+const seen = new IntersectionObserver(all => {
+  for (const { target, isIntersecting } of all) isIntersecting ? near.add(target) : near.delete(target);
+  screens();
+}, { rootMargin: '200px' });
 function screens(again) {
-  const all = document.hidden ? [] : [...document.querySelectorAll('img[data-screen]')];
+  const page = [...document.querySelectorAll('img[data-screen]')];
+  for (const i of near) if (!i.isConnected) { near.delete(i); seen.unobserve(i); }
+  for (const i of page) seen.observe(i); // does nothing for one that it knows
+  const all = document.hidden ? [] : page.filter(i => near.has(i));
   const wanted = JSON.stringify(Object.fromEntries(all.map(i => [i.dataset.screen, i.classList.contains('close')])));
   if ((again || wanted !== shown) && tell({ screens: JSON.parse(wanted) })) shown = wanted;
 }
@@ -77,11 +86,24 @@ function status(text, on) {
   if ($('#link .name').textContent !== text) $('#link .name').textContent = text;
 }
 
+const split = html => html ? html.split(/(?=<)/) : [];
 function connect() {
   clearTimeout(timer);
   const s = socket = new WebSocket(location.origin.replace(/^http/, 'ws') + '/live');
+  // The page as the hub sent it last, taken apart as in pack.rs. Messages wait for the one before, as unpacking takes a moment.
+  let parts = [], before = Promise.resolve();
+  const take = async data => {
+    if (typeof data !== 'string') {
+      // Packed data starts with this byte, a picture with the ID.
+      if (new Uint8Array(await data.slice(0, 1).arrayBuffer())[0] !== 0x1f) return picture(data);
+      data = await new Response(data.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    }
+    if (data[0] === '[') for (const [at, gone, html] of JSON.parse(data)) parts.splice(at, gone, ...split(html));
+    else parts = split(data);
+    if (s === socket) apply(parse(parts.join('')));
+  };
   s.onopen = () => { tries = 0; status('Live', true); show(); };
-  s.onmessage = e => typeof e.data === 'string' ? apply(parse(e.data)) : picture(e.data);
+  s.onmessage = e => { before = before.then(() => take(e.data)).catch(console.error); };
   s.onclose = async e => {
     if (e.code === 4401) return reload();
     status('Reconnecting', false);
@@ -105,7 +127,7 @@ async function picture(blob) {
   const img = document.getElementById('screen-' + await blob.slice(0, 12).text());
   if (!img) return;
   const old = img.src;
-  img.src = URL.createObjectURL(blob.slice(12, blob.size, 'image/bmp'));
+  img.src = URL.createObjectURL(blob.slice(12));
   if (old.startsWith('blob:')) URL.revokeObjectURL(old);
 }
 
