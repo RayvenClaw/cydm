@@ -60,9 +60,15 @@ The page of a plugin has an editor next to the live screen of a display that has
 
 On the page of a display, press "Install the newest release from GitHub". The page shows when it is done, or why it failed. A `firmware.bin` of your own can be uploaded there, too, or dropped on the page.
 
-The hub contacts GitHub only when you press this button or the one under Firmware. Without internet access, download [firmware.bin](https://github.com/RayvenClaw/cydm/releases/latest/download/firmware.bin) on another computer and upload it.
+For another version, press "Choose another version from GitHub", pick one of the list and press "Install". Older ones are marked.
 
-The hub keeps the file: displays with an older version then say that a newer one is available, and install it with one click on their page, or all together under Firmware.
+Under Firmware are all released versions, with their date and what is new. "Download" keeps one on the hub, to install it on several displays:
+
+![Firmware page: the versions on GitHub, one of them downloaded](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-firmware.png)
+
+The hub contacts GitHub only when you press one of these buttons, so press "Look for new versions" to renew the list. Without internet access, download [firmware.bin](https://github.com/RayvenClaw/cydm/releases/latest/download/firmware.bin) on another computer and upload it.
+
+The hub keeps every downloaded file: displays with an older version then say that a newer one is available, and install it with one click on their page, or all together under Firmware.
 
 ## Several displays at once
 
@@ -76,7 +82,7 @@ Tick them on the Displays page, choose what to do and press the button. For some
 | Plugins | A library, with everything in `plugins` from the start. Assigned displays get every change within seconds, offline ones when they return |
 | Schedules | Show a plugin, set the brightness or restart, at a time of day on chosen weekdays and displays |
 | Activity | The last 500 restarts, updates, errors and lost connections |
-| Firmware | Get the newest release or upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
+| Firmware | Download any released version or upload `firmware.bin`, choose displays. The first one alone, then four at a time; stops at a failure |
 
 - Open pages stay up to date by themselves over a WebSocket: other browsers, the display's own web GUI and taps on it all show within about two seconds, without touching what you are typing. "Live" at the bottom left shows the connection. While a display's page is open, the hub asks that display every 2 seconds instead of every 10. The screens on the Displays page are renewed every 15 seconds, and only if they changed (firmware 1.3 or newer).
 - Without JavaScript everything still works, with page loads and a slower refresh.

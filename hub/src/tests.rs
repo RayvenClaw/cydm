@@ -25,11 +25,11 @@ impl Hub {
         Hub::start_with("").await
     }
 
-    /// `latest` is where it looks for the newest firmware.
-    async fn start_with(latest: &str) -> Hub {
+    /// `releases` is where it looks for released versions.
+    async fn start_with(releases: &str) -> Hub {
         let dir = std::env::temp_dir().join(format!("cydm-hub-{}", store::hex(&rand::random::<[u8; 8]>())));
         let mut app = App::new(dir, "secret".into()).unwrap();
-        Arc::get_mut(&mut app).unwrap().latest = latest.to_owned();
+        Arc::get_mut(&mut app).unwrap().releases = releases.to_owned();
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
         tokio::spawn(web::serve(l, app.clone()));
@@ -59,6 +59,34 @@ impl Hub {
         assert!(!text.contains("?err="), "{path}: {text}");
         text
     }
+}
+
+fn firmware(version: &str) -> Vec<u8> {
+    let mut b = vec![0u8; 64];
+    b[0] = 0xE9;
+    b.extend_from_slice(format!("CYDM-FIRMWARE-VERSION={version};").as_bytes());
+    b
+}
+
+/// Answers like GitHub, with one release for each version. The file of 6.6.6 is not what the list says.
+async fn github(versions: &[&str]) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = format!("http://{}", l.local_addr().unwrap());
+    let release = |v: &&str| {
+        let sha = store::sha256(&if *v == "6.6.6" { vec![] } else { firmware(v) });
+        json!({"tag_name": format!("v{v}"), "html_url": format!("https://github.com/x/{v}"), "draft": false, "prerelease": v.contains('-'),
+            "published_at": "2026-12-28T19:48:56Z", "assets": [
+                {"name": "cyd-m-full.bin", "size": 9, "browser_download_url": "http://127.0.0.1:1/", "digest": null},
+                {"name": "firmware.bin", "size": 2048, "browser_download_url": format!("{addr}/{v}"), "digest": format!("sha256:{sha}")}]})
+    };
+    let mut list: Vec<Value> = versions.iter().map(release).collect();
+    list.push(json!({"tag_name": "v0.1", "html_url": "https://github.com/x/0.1", "prerelease": false, "published_at": null, "assets": []}));
+    let list = Value::from(list).to_string();
+    let app = axum::Router::new()
+        .route("/", axum::routing::get(async move || list))
+        .route("/{version}", axum::routing::get(async |v: axum::extract::Path<String>| firmware(&v)));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    addr
 }
 
 async fn until(what: &str, mut ok: impl FnMut() -> bool) {
@@ -600,12 +628,7 @@ async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
     assert!(r.contains("?err="));
 
     // Firmware: uploaded and installed in one step, with its progress on the page
-    let bin = |v: &str| {
-        let mut b = vec![0u8; 64];
-        b[0] = 0xE9;
-        b.extend_from_slice(format!("CYDM-FIRMWARE-VERSION={v};").as_bytes());
-        b
-    };
+    let bin = firmware;
     assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.4.0")).await.contains("?err="), "it has that one");
     assert!(upload("/firmware", "f.bin", &bin("1.5.0")).await.contains("?ok="));
     page(&mut ws, "1.5.0 available").await;
@@ -618,7 +641,7 @@ async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
     let done = page(&mut ws, "Done").await;
     assert!(!done.contains("available") && done.contains("1.5.0 (older)"));
     let sha = store::sha256(&bin("1.5.0"));
-    hub.admin(&format!("{to}/update"), &format!("sha={sha}")).await;
+    hub.admin(&format!("{to}/update"), &format!("version={sha}")).await;
     until("the chosen version", || has(&format!("/device/firmware/{sha}"))).await;
 
     // Nobody looks any more, and the end of the login ends the connection
@@ -631,16 +654,8 @@ async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
 
 #[tokio::test]
 async fn several_displays_at_once_and_firmware_from_the_release() {
-    let mut bin = vec![0u8; 64];
-    bin[0] = 0xE9;
-    bin.extend_from_slice(b"CYDM-FIRMWARE-VERSION=2.0.0;");
-    // Another hub is the release server.
-    let release = Hub::start().await;
-    let sha = store::sha256(&bin);
-    std::fs::write(release.app.dir.join("firmware").join(&sha), &bin).unwrap();
-    let f = store::Firmware { version: "2.0.0".into(), size: bin.len(), added: 0 };
-    release.app.change(|d| d.firmware.insert(sha.clone(), f)).unwrap();
-    let hub = Hub::start_with(&format!("http://{}/device/firmware/{sha}", release.addr)).await;
+    let sha = store::sha256(&firmware("2.0.0"));
+    let hub = Hub::start_with(&github(&["2.0.0"]).await).await;
 
     let state = Arc::new(Mutex::new(json!({"version": "1.5.0", "uptime": 5000, "active": "", "device": {"name": "Desk"}, "plugins": []})));
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -676,22 +691,13 @@ async fn several_displays_at_once_and_firmware_from_the_release() {
     hub.admin("/together", &format!("action=update&{both}")).await;
     assert_eq!(hub.app.rollout.lock().unwrap().as_ref().unwrap().items.len(), 1);
     until("pull", || has(&format!("/device/firmware/{sha}"))).await;
-    for dir in [&hub.app.dir, &release.app.dir] {
-        std::fs::remove_dir_all(dir).unwrap();
-    }
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
 }
 
 #[tokio::test]
 async fn one_step_from_the_release_to_the_display() {
-    let mut bin = vec![0u8; 64];
-    bin[0] = 0xE9;
-    bin.extend_from_slice(b"CYDM-FIRMWARE-VERSION=1.4.0;");
-    let release = Hub::start().await;
-    let sha = store::sha256(&bin);
-    std::fs::write(release.app.dir.join("firmware").join(&sha), &bin).unwrap();
-    let f = store::Firmware { version: "1.4.0".into(), size: bin.len(), added: 0 };
-    release.app.change(|d| d.firmware.insert(sha.clone(), f)).unwrap();
-    let hub = Hub::start_with(&format!("http://{}/device/firmware/{sha}", release.addr)).await;
+    let sha = store::sha256(&firmware("1.4.0"));
+    let hub = Hub::start_with(&github(&["1.2.0", "1.4.0", "1.10.0-beta", "1.3.9"]).await).await;
     let k = key(1);
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let state = Arc::new(Mutex::new(json!({"version": "1.5.0", "uptime": 5000, "device": {"name": "Desk"}, "plugins": []})));
@@ -707,9 +713,58 @@ async fn one_step_from_the_release_to_the_display() {
     fleet::refresh(&hub.app, ID, &hub.app.live(ID).unwrap()).await.unwrap();
     assert!(hub.http("POST", &path, h, b"").await.1.contains("?ok="));
     until("pull", || seen.lock().unwrap().iter().any(|l| l.contains(&sha))).await;
-    for dir in [&hub.app.dir, &release.app.dir] {
-        std::fs::remove_dir_all(dir).unwrap();
-    }
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
+}
+
+#[tokio::test]
+async fn any_released_version_can_be_chosen() {
+    let hub = Hub::start_with(&github(&["1.9.0", "1.10.0", "2.0.0-beta", "6.6.6"]).await).await;
+    let k = key(1);
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let state = Arc::new(Mutex::new(json!({"version": "1.9.5", "uptime": 5000, "device": {"name": "Desk"}, "plugins": []})));
+    hub.app.change(|d| d.devices.insert(ID.into(), store::Device { key: public(&k), ..Default::default() })).unwrap();
+    let (a, s, l) = (hub.addr.clone(), state.clone(), seen.clone());
+    tokio::spawn(async move { display(&a, Keys { present: Some(k.clone()), sign: k, token: None }, s, l).await });
+    until("state", || hub.app.data.lock().unwrap().devices[ID].state["version"] == "1.9.5").await;
+    let refused = async |path: &str, form: &str| {
+        let h = "Authorization: Bearer secret\r\nContent-Type: application/x-www-form-urlencoded\r\n";
+        let (_, r) = hub.http("POST", path, h, form.as_bytes()).await;
+        assert!(r.contains("?err="), "{path} {form}: {r}");
+        r
+    };
+
+    // Nobody has asked GitHub yet
+    assert!(!hub.admin("/firmware", "GET").await.contains("1.10.0"));
+    refused("/firmware/release", "tag=v1.9.0").await;
+    let device = format!("/d/{ID}");
+    hub.admin(&format!("{device}/releases"), "").await;
+
+    // By number, with a mark for early ones, and without the one that has no firmware
+    let page = hub.admin("/firmware", "GET").await;
+    let at = |s: &str| page.find(s).unwrap_or_else(|| panic!("{s} is missing"));
+    assert!(at("r-v2.0.0-beta") < at("Pre-release") && at("Pre-release") < at("r-v1.10.0") && at("r-v1.10.0") < at("r-v1.9.0"));
+    assert!(page.contains("2026-12-28") && page.contains("https://github.com/x/1.9.0") && !page.contains("v0.1"));
+
+    // A file is only kept if it is the released one
+    let r = refused("/firmware/release", "tag=v6.6.6").await;
+    assert!(r.contains("damaged") && hub.app.data.lock().unwrap().firmware.is_empty());
+    hub.admin("/firmware/release", "tag=v1.10.0").await;
+    hub.admin("/firmware/release", "tag=v1.10.0").await;
+    let sha = store::sha256(&firmware("1.10.0"));
+    assert!(hub.admin("/firmware", "GET").await.contains(&format!("#f-{sha}")));
+
+    // The display offers all of them and suggests the newest finished one, here or not. An older one can be chosen.
+    let page = hub.admin(&device, "GET").await;
+    assert!(page.contains("1.9.0 (older), on GitHub") && page.contains("2.0.0-beta, pre-release on GitHub"));
+    assert!(page.contains("value=\"v6.6.6\" selected"));
+    refused(&format!("{device}/update"), "version=v3").await;
+    hub.admin(&format!("{device}/update"), "version=v1.9.0").await;
+    let sha = store::sha256(&firmware("1.9.0"));
+    until("pull", || seen.lock().unwrap().iter().any(|l| l.contains(&format!("/device/firmware/{sha}")))).await;
+
+    // The list is still there after a restart
+    assert_eq!(store::Data::load(&hub.app.dir).unwrap().releases.list.len(), 4);
+    std::fs::remove_dir_all(&hub.app.dir).unwrap();
 }
 
 #[test]
