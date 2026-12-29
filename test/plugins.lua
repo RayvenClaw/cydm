@@ -1,8 +1,9 @@
 -- Copyright (C) 2026 RayvenClaw
 -- SPDX-License-Identifier: GPL-3.0-only
 -- Runs plugins/*.lua against a fake device. Started by test/plugins.sh.
-local real_time, now = os.time, nil
+local real_time, real_date, now = os.time, os.date, nil
 os.time = function(t) return t and real_time(t) or now or real_time() end
+os.date = function(format, t) return real_date(format or "%c", t or os.time()) end
 
 local widgets, timers, requests, toasts
 local KINDS = { "label", "button", "tile", "switch", "slider", "bar", "gauge", "chart", "grid" }
