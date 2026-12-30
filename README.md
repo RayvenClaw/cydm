@@ -8,7 +8,7 @@ CYD-M turns a Cheap Yellow Display, a small ESP32 board with a touch screen, int
 | <img src="wiki/images/display-pihole.png" width="240" alt="Pi-hole on the display"> | <img src="wiki/images/display-clock.png" width="240" alt="Clock on the display"> | <img src="wiki/images/display-github.png" width="240" alt="GitHub on the display"> |
 | Pi-hole | Clock | GitHub |
 
-- 20 [plugins](wiki/Plugins.md): Home Assistant, weather, Pi-hole, Proxmox, Sonarr, GitHub and more. [Write your own](wiki/Writing-Plugins.md) in Lua, in the browser.
+- 21 [plugins](wiki/Plugins.md): Home Assistant, weather, Pi-hole, Proxmox, Sonarr, GitHub and more. [Write your own](wiki/Writing-Plugins.md) in Lua, in the browser.
 - Finds the panel and touch chip by itself on most 2.4", 2.8", 3.2" and 3.5" [boards](wiki/Boards.md).
 - Goes back to the previous version if an update does not work.
 

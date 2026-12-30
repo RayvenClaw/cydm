@@ -9,6 +9,8 @@ Ping and Home Assistant are preinstalled. Upload the others from [plugins/](http
 | Server stats | GitHub | Sonarr |
 | <img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-ping.png" width="240" alt="Ping on the display"> | <img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-2048.png" width="240" alt="2048 on the display"> | <img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-proxmox-ve.png" width="240" alt="Proxmox VE on a larger display"> |
 | Ping | 2048 | Proxmox VE, on a 3.5" display |
+| <img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-unraid.png" width="240" alt="Unraid on the display"> | | |
+| Unraid | | |
 
 "Settings" next to a plugin in the web GUI:
 
@@ -28,6 +30,7 @@ Ping and Home Assistant are preinstalled. Upload the others from [plugins/](http
 | `glances.lua` | Glances 4 or newer, started with `glances -w`, no password |
 | `proxmox-ve.lua` | API token `user@pam!name=secret`, role `PVEAuditor` on `/`; `/etc/pve/pve-root-ca.pem` |
 | `proxmox-bs.lua` | API token `user@pbs!name:secret`, role `Audit` on `/`; `/etc/proxmox-backup/proxy.pem` |
+| `unraid.lua` | Unraid 7.2 or newer; its URL and an API key with the role `VIEWER` (Settings > Management Access > API Keys). With `http://` the key is sent unencrypted; for `https://` with a self-signed certificate also that certificate, without the private key in the same file |
 | `tdarr.lua` | URL, API key if authentication is on |
 | `sonarr.lua`, `radarr.lua` | URL, API key |
 | `predatarr.lua` | URL, API key (read-only is enough); `tls/ca.pem` from predatarr's data directory if it uses its own certificate |

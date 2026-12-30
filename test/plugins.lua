@@ -67,7 +67,7 @@ end
 
 local function test_unconfigured_plugins_explain_themselves()
   for _, id in ipairs { "weather", "air", "pihole", "services", "github", "wake-run", "gitea", "glances", "proxmox-ve",
-    "proxmox-bs", "tdarr", "sonarr", "radarr", "predatarr" } do
+    "proxmox-bs", "tdarr", "sonarr", "radarr", "predatarr", "unraid" } do
     load_plugin(id)
     assert(#requests == 0, id)
     assert(widgets[#widgets].text:find("Enter"), id)
@@ -325,6 +325,53 @@ local function test_tdarr()
   find("value", "Idle")
 end
 
+local function test_unraid()
+  now = 1798459200  -- 2026-12-28 12:00 UTC
+  local function kinds() local t = {} for _, r in ipairs(requests) do t[#t + 1] = r.opts.body.query:match("%a+") end return table.concat(t, " ") end
+  local function stats(cpu) return { data = { metrics = { cpu = { percentTotal = cpu }, memory = { percentTotal = 61.5 } }, info = { os = { uptime = "2026-12-25T09:30:00.000Z" } } } } end
+  local denied = { errors = { { message = "Forbidden resource" } } }
+  load_plugin("unraid", { url = "http://tower/graphql/", key = "k", ca = "-----BEGIN PRIVATE KEY-----x\n-----BEGIN CERTIFICATE-----\ny\n-----END CERTIFICATE-----\n" })
+  assert(kinds() == "metrics")
+  local r = answer(200, stats(23.4))
+  assert(r.method == "POST" and r.url == "http://tower/graphql" and r.opts.headers["x-api-key"] == "k")
+  assert(r.opts.ca == "-----BEGIN CERTIFICATE-----\ny\n-----END CERTIFICATE-----", "only the certificate")
+  answer(200, { data = { array = { state = "STARTED", capacity = { kilobytes = { free = "10000000000", used = "30000000000", total = "40000000000" } },
+    parityCheckStatus = { status = "NEVER_RUN" }, parities = { { name = "parity", status = "DISK_OK", temp = 38, rotational = true }, { name = "parity2", status = "DISK_NP" } },
+    disks = { { name = "disk1", status = "DISK_OK", temp = 47, rotational = true }, { name = "disk2", status = "DISK_OK" } },
+    caches = { { name = "cache", status = "DISK_OK", temp = 52, rotational = false, fsSize = 1000000000, fsFree = 200000000 }, { name = "cache2", status = "DISK_OK" } } } } })
+  answer(200, { data = { docker = { containers = { { state = "RUNNING" }, { state = "EXITED" }, { state = "RUNNING" } } } } })
+  answer(200, denied)
+  answer(200, { data = { notifications = { overview = { unread = { alert = 0, warning = 1, total = 3 } } } } })
+  assert(widgets[1].value == "23.4" and widgets[3].value == "61.5" and widgets[5].value == "75.0" and widgets[5].color == "warn")
+  assert(find("title", "Uptime").value == "3 d 2 h" and find("title", "Array").value == "Started")
+  assert(find("title", "Free of 41.0 TB").value == "10.2 TB" and find("title", "Disks").value == "5 OK")
+  local hot = find("title", "Temperature, disk1")
+  assert(hot.value == "47 °C" and hot.color == "warn", "a hard disk is hot sooner than an SSD")
+  assert(find("title", "Pool cache").value == "80 % full" and find("title", "Pool cache").color == "warn")
+  assert(find("title", "Containers").value == "2 of 3 running" and find("title", "VMs").hidden)
+  assert(find("title", "Notifications").value == "3 unread" and find("title", "Notifications").color == "warn")
+  assert(#toasts == 0 and timers[#timers].ms == 10000)
+
+  timers[#timers].fn()
+  answer(200, stats(5))
+  answer(200, { data = { array = { state = "STARTED", capacity = { kilobytes = { free = 0, used = 0, total = 0 } },
+    parityCheckStatus = { status = "RUNNING", progress = 42 },
+    disks = { { name = "disk1", status = "DISK_OK", numErrors = 3 }, { name = "disk2", status = "DISK_DSBL" } },
+    caches = { { name = "tank", status = "DISK_OK", fsSize = 100, fsFree = 5 } } } } })
+  assert(find("title", "Parity check").value == "42 %" and find("title", "2 of 3 disks").value == "disk2: Disabled")
+  assert(find("title", "2 of 3 disks").color == "bad" and find("title", "Disk temperature").value == "All asleep")
+  assert(find("title", "Pool tank").value == "95 % full" and widgets[5].value == "95.0" and widgets[6].text == "Pool")
+  answer(0, "ESP_ERR_HTTP_CONNECT")
+  assert(#toasts == 1 and timers[#timers].ms == 15000 and not find("title", "Containers").hidden, "an outage must not look like missing access")
+
+  for status, want in pairs { [302] = "https://", [401] = "key rejected", [404] = "7.2", [200] = "Forbidden" } do
+    load_plugin("unraid", { url = "http://tower", key = "k" })
+    answer(status, status == 200 and denied or "<html>")
+    assert(toasts[1]:find(want, 1, true) and #requests == 0, toasts[1])
+  end
+  now = nil
+end
+
 local function test_sonarr_and_radarr()
   local function body(id)
     local f = assert(io.open("plugins/" .. id .. ".lua"))
@@ -473,7 +520,7 @@ for name, test in pairs { nerdminer = test_nerdminer, unconfigured = test_unconf
   clock = test_clock, pihole = test_pihole, services = test_services, github = test_github, wake_run = test_wake_run,
   ["2048"] = test_2048, tictactoe = test_tictactoe,
   gitea = test_gitea, glances = test_glances, proxmox_ve = test_proxmox_ve, proxmox_bs = test_proxmox_bs, tdarr = test_tdarr,
-  arr = test_sonarr_and_radarr, predatarr = test_predatarr } do
+  arr = test_sonarr_and_radarr, predatarr = test_predatarr, unraid = test_unraid } do
   test()
   print("ok  ", name)
 end
