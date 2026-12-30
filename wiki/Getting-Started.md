@@ -20,13 +20,13 @@ Or build it yourself: `pio run -t upload`.
 
 ## The web GUI
 
-Shows the screen of the display, which you can tap with the mouse, its log and its plugins. Hub address, display settings and updates are further down.
+Shows the screen of the display, which you can tap with the mouse, and its plugins. Hub address, display settings, updates and the log are on their own tabs.
 
-![Web GUI: screen and log on the left, plugins on the right](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/web-gui.png)
+![Web GUI: screen and details on the left, plugins on the right](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/web-gui.png)
 
 ## Updating
 
-Upload `firmware.bin` of a release under "Update CYD-M" in the web GUI (20 s to over a minute, depending on Wi-Fi), or to the [hub](https://github.com/RayvenClaw/cydm/wiki/Hub).
+Upload `firmware.bin` of a release under Update in the web GUI (20 s to over a minute, depending on Wi-Fi), or to the [hub](https://github.com/RayvenClaw/cydm/wiki/Hub).
 
 - A version that crashes within its first 20 s, or hangs or has no Wi-Fi for 90 s, is replaced by the previous one. So is one that the hub installed and that does not get back to it.
 - The bundled plugins are installed only on a blank device. Upload `plugins/*.lua` to update them later.
@@ -38,7 +38,7 @@ Under Settings on the display, in its web GUI, or in the hub. The display stores
 
 ## Start with a plugin
 
-"Start with" under Display in the web GUI, or in the display's settings in the hub. Without a choice, or if the plugin is missing, the display starts with what was on screen last.
+"Start with" under Settings in the web GUI, or in the display's settings in the hub. Without a choice, or if the plugin is missing, the display starts with what was on screen last.
 
 ## Turn the picture
 
