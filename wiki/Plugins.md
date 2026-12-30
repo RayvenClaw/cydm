@@ -24,6 +24,7 @@ Ping and Home Assistant are preinstalled. Upload the others from [plugins/](http
 | `clock.lua` | World clocks: `New York \| -5 \| us` (hours from UTC in winter; `eu` or `us` summer time, or nothing) |
 | `pihole.lua` | Pi-hole 6 or newer; an app password if 2FA is on |
 | `services.lua` | `name \| URL \| expected status`; pages over 24 KB show "Answers" instead of a status |
+| `uptime.lua` | `name \| https://... \| expected status` (a web page), `name \| host:port` (a port) or `name \| host` (a ping); see [Uptime](#uptime) |
 | `github.lua` | An access token, also for public repositories |
 | `wake-run.lua` | `name \| URL \| JSON body`; sends a POST |
 | `gitea.lua` | URL, token with read access to repositories, `owner/repo` lines; also for Forgejo |
@@ -38,6 +39,18 @@ Ping and Home Assistant are preinstalled. Upload the others from [plugins/](http
 | `nerdminer.lua` | A Bitcoin address; see [NerdMiner](#nerdminer) |
 
 With privilege separation on, a Proxmox token needs the role itself, not only its user.
+
+## Uptime
+
+<img src="https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/display-uptime.png" width="360" alt="Uptime on a larger display: one endpoint down, the others up, each with a graph">
+
+The display does the checks itself, one after the other. Each endpoint has a tile with its uptime, green or red for the last check, and what is down moves to the top. Next to it is a graph of the response times of the last 60 checks. A gap in the graph is a failed check.
+
+- A check that fails is repeated once after a second before it counts.
+- Checks that this display could not do, because its Wi-Fi was gone or its memory too short for https ("Not enough memory"), do not count.
+- It checks only while it is on screen, and starts at zero when it is shown again. For a record without gaps, leave it on one display.
+- https needs a certificate from a public authority. Check a server with its own certificate by port, for example `NAS | 192.168.1.10:443`.
+- At most 10 endpoints. An endpoint that does not answer can hold up a round for about 20 seconds.
 
 ## NerdMiner
 

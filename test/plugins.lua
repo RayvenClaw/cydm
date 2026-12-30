@@ -35,7 +35,8 @@ local function load_plugin(id, cfg)
     end
   end
   local function add(ms, fn) timers[#timers + 1] = { ms = ms, fn = fn } end
-  timer = { every = add, after = add }
+  local clock = 0
+  timer = { every = add, after = add, ms = function() clock = clock + 30 return clock end }
   local function call(method)
     return function(url, opts, fn) requests[#requests + 1] = { method = method, url = url, opts = opts, fn = fn } end
   end
@@ -66,7 +67,7 @@ local function find(key, value)
 end
 
 local function test_unconfigured_plugins_explain_themselves()
-  for _, id in ipairs { "weather", "air", "pihole", "services", "github", "wake-run", "gitea", "glances", "proxmox-ve",
+  for _, id in ipairs { "weather", "air", "pihole", "services", "uptime", "github", "wake-run", "gitea", "glances", "proxmox-ve",
     "proxmox-bs", "tdarr", "sonarr", "radarr", "predatarr", "unraid" } do
     load_plugin(id)
     assert(#requests == 0, id)
@@ -155,6 +156,80 @@ local function test_services()
     assert(t.value == v[1] and t.color == v[2], name)
   end
   assert(#timers == 1 and timers[1].ms == 60000)
+end
+
+local function test_uptime()
+  local online, pings, conn = true, {}, nil
+  local function load(endpoints)
+    load_plugin("uptime", { endpoints = endpoints })
+    wifi.connected = function() return online end
+  end
+  -- Installed before start(), which already begins to check.
+  ping = function(host, fn) pings[#pings + 1] = { host = host, fn = fn } end
+  tcp = { connect = function(host, port, on) conn = { host = host, port = port, on = on } end, close = function() end }
+  local function pong(ms) table.remove(pings, 1).fn(ms) end
+  local function next_timer(ms)
+    local t = table.remove(timers)
+    assert(t.ms == ms, t.ms)
+    t.fn()
+  end
+
+  now = 1798459200  -- 2026-12-28 12:00 UTC
+  load("Web | https://a/x?y=1\nLogin|http://b|401\nnonsense\nSSH | nas.lan:22\nBad | nas:70000\nBad | nas | 200\nRouter | 192.168.1.1")
+  assert(#requests == 1 and requests[1].url == "https://a/x?y=1")
+  answer(200, "")
+  answer(401, "")
+  assert(conn.host == "nas.lan" and conn.port == 22)
+  conn.on.on_open()
+  find("text", "Checking")
+  assert(pings[1].host == "192.168.1.1")
+  pong(4)
+  find("text", "All 4 up")
+  find("text", "since 28 Dec 12:00")
+  for _, n in ipairs { "Web", "Login", "SSH", "Router" } do
+    assert(find("title", n).value == "100 %" and find("title", n).color == "good", n)
+  end
+
+  next_timer(60000)
+  answer(503, "")
+  assert(find("title", "Web").value == "100 %", "one failure must be checked again first")
+  next_timer(1000)
+  answer(503, "")
+  assert(find("title", "Web").value == "50.0 %" and find("title", "Web").color == "bad")
+  find("text", "HTTP 503")
+  answer(0, "Not enough memory for https")
+  assert(find("title", "Login").value == "100 %", "the display's own trouble must not count")
+  find("text", "Not enough memory")
+  conn.on.on_close("Could not connect")
+  next_timer(1000)
+  conn.on.on_open()
+  assert(find("title", "SSH").value == "100 %", "a second try that works is no failure")
+  online = false
+  pong(nil)
+  online = true
+  next_timer(1000)
+  pong(8)
+  assert(find("title", "Router").value == "100 %", "lost Wi-Fi must not count")
+  find("text", "1 of 4 down")
+  assert(find("title", "Web").y < find("title", "Login").y)
+  local charts = {}
+  for _, c in ipairs(widgets) do if c.kind == "chart" then charts[#charts + 1] = c.pushed end end
+  find("text", "30 ms, max 30")
+  assert(charts[1][3] == false, "a failure must leave a gap")
+  assert(charts[4][1] == 100 and charts[4][2] == 50 and charts[4][3] == 100, "points must be scaled to the highest")
+
+  pings = {}
+  load("Host | h")
+  pong(nil)
+  next_timer(1000)
+  pong(nil)
+  for _ = 1, 1999 do
+    next_timer(60000)
+    pong(5)
+  end
+  assert(find("title", "Host").value == "99.9 %", "must be rounded down")
+  assert(#find("kind", "chart").pushed <= 2000 * 60, "a graph must keep 60 points")
+  ping, tcp, now = nil, nil, nil
 end
 
 local function test_github()
@@ -517,7 +592,7 @@ local function test_nerdminer()
 end
 
 for name, test in pairs { nerdminer = test_nerdminer, unconfigured = test_unconfigured_plugins_explain_themselves, weather = test_weather, air = test_air,
-  clock = test_clock, pihole = test_pihole, services = test_services, github = test_github, wake_run = test_wake_run,
+  clock = test_clock, pihole = test_pihole, services = test_services, uptime = test_uptime, github = test_github, wake_run = test_wake_run,
   ["2048"] = test_2048, tictactoe = test_tictactoe,
   gitea = test_gitea, glances = test_glances, proxmox_ve = test_proxmox_ve, proxmox_bs = test_proxmox_bs, tdarr = test_tdarr,
   arr = test_sonarr_and_radarr, predatarr = test_predatarr, unraid = test_unraid } do
