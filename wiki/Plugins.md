@@ -31,6 +31,7 @@ Ping and Home Assistant are preinstalled. Upload the others from [plugins/](http
 | `proxmox-bs.lua` | API token `user@pbs!name:secret`, role `Audit` on `/`; `/etc/proxmox-backup/proxy.pem` |
 | `tdarr.lua` | URL, API key if authentication is on |
 | `sonarr.lua`, `radarr.lua` | URL, API key |
+| `predatarr.lua` | URL, API key (read-only is enough); `tls/ca.pem` from predatarr's data directory if it uses its own certificate |
 | `2048.lua`, `tictactoe.lua` | |
 | `nerdminer.lua` | A Bitcoin address; see [NerdMiner](#nerdminer) |
 
