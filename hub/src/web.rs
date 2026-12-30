@@ -356,7 +356,7 @@ async fn device_settings(State(app): Hub, Path(id): Path<String>, Form(f): Field
         body["brightness"] = int("brightness").into();
     }
     let r = async { online(&app, &id)?.order("POST", "/api/device", "", body.to_string()).await };
-    back(&format!("/d/{id}"), r.await.map(|_| "Display settings saved".into()))
+    back(&format!("/d/{id}?tab=settings"), r.await.map(|_| "Display settings saved".into()))
 }
 
 async fn brightness(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> Response {
@@ -508,11 +508,11 @@ async fn update_device(State(app): Hub, Path(id): Path<String>, Form(f): Fields)
         }
         start_update(&app, &id, &fetch_firmware(&app, version).await?.0)
     };
-    back(&format!("/d/{id}"), r.await)
+    back(&format!("/d/{id}?tab=firmware"), r.await)
 }
 
 async fn releases_for_device(State(app): Hub, Path(id): Path<String>) -> Response {
-    back(&format!("/d/{id}"), fetch_releases(&app).await)
+    back(&format!("/d/{id}?tab=firmware"), fetch_releases(&app).await)
 }
 
 async fn latest_to_device(State(app): Hub, Path(id): Path<String>) -> Response {
@@ -531,12 +531,12 @@ async fn latest_to_device(State(app): Hub, Path(id): Path<String>) -> Response {
         }
         start_update(&app, &id, &sha)
     };
-    back(&format!("/d/{id}"), r.await)
+    back(&format!("/d/{id}?tab=firmware"), r.await)
 }
 
 async fn upload_to_device(State(app): Hub, Path(id): Path<String>, form: Multipart) -> Response {
     let r = async { start_update(&app, &id, &receive_firmware(&app, form).await?.0) };
-    back(&format!("/d/{id}"), r.await)
+    back(&format!("/d/{id}?tab=firmware"), r.await)
 }
 
 // ---- library
@@ -576,7 +576,7 @@ async fn upload_plugins(State(app): Hub, form: Multipart) -> Response {
 async fn save_plugin(State(app): Hub, Form(f): Fields) -> Response {
     let id = field(&f, "id");
     match store_plugin(&app, id, field(&f, "source").replace("\r\n", "\n")) {
-        Ok(()) => back(&format!("/plugins/{id}"), Ok("Saved. Displays that have this plugin are updated within seconds.".into())),
+        Ok(()) => back(&format!("/plugins/{id}?tab=code"), Ok("Saved. Displays that have this plugin are updated within seconds.".into())),
         Err(e) => back("/plugins", Err(e)),
     }
 }
@@ -712,7 +712,7 @@ async fn rotation(State(app): Hub, Path(id): Path<String>, Form(f): Fields) -> R
         }
         Ok("Rotation is on".into())
     };
-    back(&format!("/d/{id}"), r.await)
+    back(&format!("/d/{id}?tab=settings"), r.await)
 }
 
 async fn schedules_page(State(app): Hub, Query(q): Query<HashMap<String, String>>) -> Html<String> {

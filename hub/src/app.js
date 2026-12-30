@@ -151,6 +151,18 @@ addEventListener('click', e => {
     arrange();
   }
   if (e.target.closest?.('.toast')) e.target.closest('.toast').remove();
+  for (const m of document.querySelectorAll('.menu[open]')) if (!m.contains(e.target)) m.open = false;
+  // The hub sends the other part of the page, so what is around it stays as it is.
+  const to = e.target.closest?.('.tabs a, .seg a, #others a');
+  if (to && !e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && socket?.readyState === WebSocket.OPEN && !unsaved()) {
+    e.preventDefault();
+    if (to.href !== location.href) { history.pushState(null, '', to.href); show(); }
+  }
+});
+addEventListener('popstate', () => { if (!tell({})) return reload(); show(); });
+addEventListener('keydown', e => {
+  const m = e.key === 'Escape' && [...document.querySelectorAll('.menu[open]')].at(-1);
+  if (m) { m.open = false; $('summary', m).focus(); }
 });
 
 // ---- forms, sent without leaving the page
@@ -199,7 +211,9 @@ async function submit(form, button) {
     if (at.pathname !== location.pathname) { leaving = true; return location.assign(at); }
     if (!failed) {
       HTMLFormElement.prototype.reset.call(form); // what was entered is now what the hub has
-      form.closest('details:not(.add)')?.removeAttribute('open');
+      // The list of plugins to add stays for the next one, but not in front of what was uploaded.
+      const over = files ? 'details' : 'details:not(.add)';
+      for (let d = form.closest(over); d; d = d.parentElement.closest(over)) d.open = false;
     }
     if (result) say(result.textContent, failed);
     if (location.search) show(); // the answer does not know what is searched for
@@ -286,7 +300,8 @@ addEventListener('keydown', e => {
   escaped = e.key === 'Escape';
 });
 let leaving = false;
-addEventListener('beforeunload', e => { if (!leaving && [...document.querySelectorAll('.editor textarea')].some(t => t.value !== t.defaultValue)) e.preventDefault(); });
+const unsaved = () => [...document.querySelectorAll('.editor textarea')].some(t => t.value !== t.defaultValue);
+addEventListener('beforeunload', e => { if (!leaving && unsaved()) e.preventDefault(); });
 
 // ---- files dropped anywhere on the page go into the form that takes them
 

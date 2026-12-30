@@ -44,23 +44,25 @@ Set your own password with `-e HUB_PASSWORD=...`, or in `.env` with Compose. Eve
 
 ## Install plugins
 
-On the page of a display, "Add plugins" lists what the library has and the display does not: press "Install". Your own `.lua` files go into the library and onto the display in one step, by choosing them there or dropping them anywhere on the page. An offline display gets them when it is back.
+On the page of a display, "Add plugins" lists what the library has and the display does not: press "Install". Your own `.lua` files go into the library and onto the display in one step, by choosing them there or dropping them anywhere on the Plugins tab. An offline display gets them when it is back.
 
 ![Page of one display with "Add plugins" open](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-add-plugins.png)
 
-To put one plugin on several displays, open it under Plugins.
+To put one plugin on several displays, open it under Plugins and tick them. Settings entered there are shared by all of them:
+
+![Page of the Home Assistant plugin: its displays and shared settings](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugin-setup.png)
 
 ## Write plugins
 
-The page of a plugin has an editor next to the live screen of a display that has the plugin. Save with Ctrl+S: the displays get the new version within seconds, and an error appears beside the code. Tab indents; press Escape first to leave the field with Tab.
+Under Plugins, "New plugin" starts one. The Code tab of a plugin has an editor next to the live screen of a display that has the plugin. Save with Ctrl+S: the displays get the new version within seconds, and an error appears beside the code. Tab indents; press Escape first to leave the field with Tab.
 
 ![Page of the Home Assistant plugin, with its source and a live screen](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-plugin.png)
 
 ## Update the firmware
 
-On the page of a display, press "Install the newest release from GitHub". The page shows when it is done, or why it failed. A `firmware.bin` of your own can be uploaded there, too, or dropped on the page.
+On the page of a display, open the Firmware tab and press "Install newest release". It shows when it is done, or why it failed. A `firmware.bin` of your own can be uploaded there, too, or dropped on that tab.
 
-For another version, press "Choose another version from GitHub", pick one of the list and press "Install". Older ones are marked.
+For another version, press "Choose another version", pick one of the list and press "Install". Older ones are marked.
 
 Under Firmware are all released versions, with their date and what is new. "Download" keeps one on the hub, to install it on several displays:
 
@@ -72,7 +74,7 @@ The hub keeps every downloaded file: displays with an older version then say tha
 
 ## Several displays at once
 
-Tick them on the Displays page, choose what to do and press the button. For something that should happen every day, use Schedules.
+Tick them on the Displays page, choose what to do in the bar that appears and press the button. For something that should happen every day, use Schedules.
 
 ## What it does
 
@@ -109,6 +111,10 @@ Tick them on the Displays page, choose what to do and press the button. For some
 One display, with its live screen:
 
 ![Page of one display](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-display.png)
+
+Its settings:
+
+![Settings tab of one display](https://raw.githubusercontent.com/RayvenClaw/cydm/main/wiki/images/hub-settings.png)
 
 The plugin library:
 

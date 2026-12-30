@@ -420,7 +420,7 @@ async fn schedules_rotation_and_events() {
     clock::tick(&hub.app, t + 1000, true);
     sleep(Duration::from_millis(200)).await;
     assert_eq!(count("POST /api/run"), 2);
-    assert!(hub.admin(&format!("/d/{ID}"), "GET").await.contains("Last 24 hours"));
+    assert!(hub.admin(&format!("/d/{ID}?tab=activity"), "GET").await.contains("Last 24 hours"));
 
     // A schedule for the next minute, carried out once
     let due = (t / 60 + 1) * 60;
@@ -435,7 +435,7 @@ async fn schedules_rotation_and_events() {
     assert_eq!(count("brightness"), 1);
 
     // The plugin to start with is offered once the firmware knows about it, also when it is missing at the moment
-    let page = async || hub.admin(&format!("/d/{ID}"), "GET").await;
+    let page = async || hub.admin(&format!("/d/{ID}?tab=settings"), "GET").await;
     assert!(!page().await.contains("Start with"));
     for (auto, shown) in [("b", r#"<option value="b" selected>b<"#), ("gone", r#"<option value="gone" selected>gone (missing)<"#)] {
         state.lock().unwrap()["device"]["autostart"] = auto.into();
@@ -510,7 +510,7 @@ async fn lists_can_be_searched() {
         ("/?q=PING+kit", "id=\"card-5c013b000001\"", "id=\"card-5c013b000002\""),
         ("/?list=1&q=PING+kit", "<td><a href=\"/d/5c013b000001\"", "<td><a href=\"/d/5c013b000002\""),
         ("/plugins?q=desk+shows", "href=\"/plugins/weather\"", "href=\"/plugins/ping\""),
-        ("/schedules?q=mon+07%3A05", "07:05 Restart", "22:00 Show"),
+        ("/schedules?q=mon+07%3A05", ">07:05<", ">22:00<"),
         ("/activity?q=kitchen+updated", "Updated to 2.0.0", "Restarted: crash"),
         ("/activity?q=&bad=1", "Restarted: crash", "Updated to 2.0.0"),
         ("/activity?q=desk&bad=1", "No events match", "Restarted: crash"),
@@ -629,10 +629,11 @@ async fn an_open_page_stays_in_step_and_installs_plugins_and_firmware() {
 
     // Firmware: uploaded and installed in one step, with its progress on the page
     let bin = firmware;
-    assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.4.0")).await.contains("?err="), "it has that one");
+    assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.4.0")).await.contains("&err="), "it has that one");
     assert!(upload("/firmware", "f.bin", &bin("1.5.0")).await.contains("?ok="));
     page(&mut ws, "1.5.0 available").await;
-    assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.10.0")).await.contains("?ok="));
+    ws.send(show(&format!("{to}?tab=firmware"))).await.unwrap();
+    assert!(upload(&format!("{to}/firmware"), "f.bin", &bin("1.10.0")).await.contains("&ok="));
     page(&mut ws, "Updating").await;
     until("restart", || hub.app.live(ID).is_none()).await;
     first.await.unwrap();
@@ -708,10 +709,10 @@ async fn one_step_from_the_release_to_the_display() {
     until("state", || is("1.5.0")).await;
     let h = "Authorization: Bearer secret\r\n";
     let path = format!("/d/{ID}/latest");
-    assert!(hub.http("POST", &path, h, b"").await.1.contains("?err="), "no way back by accident");
+    assert!(hub.http("POST", &path, h, b"").await.1.contains("&err="), "no way back by accident");
     state.lock().unwrap()["version"] = "1.3.0".into();
     fleet::refresh(&hub.app, ID, &hub.app.live(ID).unwrap()).await.unwrap();
-    assert!(hub.http("POST", &path, h, b"").await.1.contains("?ok="));
+    assert!(hub.http("POST", &path, h, b"").await.1.contains("&ok="));
     until("pull", || seen.lock().unwrap().iter().any(|l| l.contains(&sha))).await;
     std::fs::remove_dir_all(&hub.app.dir).unwrap();
 }
@@ -729,7 +730,7 @@ async fn any_released_version_can_be_chosen() {
     let refused = async |path: &str, form: &str| {
         let h = "Authorization: Bearer secret\r\nContent-Type: application/x-www-form-urlencoded\r\n";
         let (_, r) = hub.http("POST", path, h, form.as_bytes()).await;
-        assert!(r.contains("?err="), "{path} {form}: {r}");
+        assert!(r.contains("err="), "{path} {form}: {r}");
         r
     };
 
@@ -754,7 +755,7 @@ async fn any_released_version_can_be_chosen() {
     assert!(hub.admin("/firmware", "GET").await.contains(&format!("#f-{sha}")));
 
     // The display offers all of them and suggests the newest finished one, here or not. An older one can be chosen.
-    let page = hub.admin(&device, "GET").await;
+    let page = hub.admin(&format!("{device}?tab=firmware"), "GET").await;
     assert!(page.contains("1.9.0 (older), on GitHub") && page.contains("2.0.0-beta, pre-release on GitHub"));
     assert!(page.contains("value=\"v6.6.6\" selected"));
     refused(&format!("{device}/update"), "version=v3").await;

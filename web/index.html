@@ -8,10 +8,10 @@
 <title>CYD-M</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%230b6e6a'/><path d='M7.5 9h17v11h-17zM12.5 24h7M16 20v4' fill='none' stroke='white' stroke-width='2'/></svg>">
 <style>
+/* The same design as the hub: hub/src/style.css */
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f7f6f3, #121311);
-  --sidebar-bg: light-dark(#f0eee9, #0d0e0c);
   --surface: light-dark(#ffffff, #1a1c19);
   --surface-2: light-dark(#f2f0eb, #222420);
   --surface-hover: light-dark(#e9e6e0, #2b2d29);
@@ -25,162 +25,203 @@
   --accent-contrast: light-dark(#fff, #0a1413);
   --accent-soft: light-dark(color-mix(in srgb, var(--accent) 12%, #fff), color-mix(in srgb, var(--accent) 20%, #121311));
   --accent-text: light-dark(var(--accent), color-mix(in srgb, var(--accent) 84%, #fff));
+  --ok-bg: light-dark(#e5f1e9, #11271a);
   --ok: light-dark(#1f6b3a, #6fcf8f);
   --danger: light-dark(#b4232c, #ef8a8f);
   --danger-bg: light-dark(#fbe9e8, #331719);
   --shadow-sm: 0 1px 2px light-dark(rgb(40 32 20 / 6%), rgb(0 0 0 / 40%)), 0 4px 14px -4px light-dark(rgb(40 32 20 / 10%), rgb(0 0 0 / 45%));
+  --shadow-lg: 0 2px 6px light-dark(rgb(40 32 20 / 8%), rgb(0 0 0 / 40%)), 0 12px 32px -6px light-dark(rgb(40 32 20 / 20%), rgb(0 0 0 / 60%));
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 14px;
+  --radius-sm: 8px;
+  --radius: 12px;
   --control-h: 2.25rem;
   --control-h-sm: 1.875rem;
   --pad: 1.25rem;
 }
 @media (pointer: coarse) { :root { --control-h: 2.75rem; --control-h-sm: 2.5rem; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { accent-color: var(--accent); scrollbar-color: var(--border-strong) transparent; }
 body { margin: 0; font: 0.875rem / 1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; background: var(--bg); color: var(--text); }
-h1, h2 { font-weight: 600; line-height: 1.25; letter-spacing: -0.02em; }
-h1 { font-size: 1.625rem; margin: 0; overflow-wrap: anywhere; }
-h2 { font-size: 1.25rem; margin: 0 0 0.75rem; }
-section { margin-bottom: 1.75rem; scroll-margin-top: 1rem; }
+h1, h2, p { margin: 0; }
+h1, h2 { font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; }
+h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
+h2 { font-size: 1rem; }
+a { color: var(--accent-text); text-underline-offset: 0.2em; }
 .muted { color: var(--text-muted); font-size: 0.8125rem; }
-.shell { display: grid; grid-template-columns: 13rem minmax(0, 1fr); min-height: 100dvh; }
-aside { background: var(--sidebar-bg); border-right: 1px solid var(--border); padding: 1rem 0.75rem; position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 1rem; }
-.logo { display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.625rem; font-weight: 650; font-size: 1rem; letter-spacing: -0.03em; }
-.logo svg { width: 1.75rem; height: 1.75rem; fill: none; stroke: var(--accent-contrast); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.logo rect { fill: var(--accent); stroke: none; }
-nav { display: flex; flex-direction: column; gap: 2px; }
-nav a { padding: 0.4rem 0.75rem; border-radius: var(--radius); text-decoration: none; color: color-mix(in srgb, var(--text) 78%, var(--text-muted)); }
-nav a:hover { background: var(--surface-hover); color: var(--text); }
-aside .muted { margin: auto 0 0; padding: 0.5rem 0.75rem 0; border-top: 1px solid var(--border); }
-main { padding: 2rem clamp(1.5rem, 3vw, 2.75rem); width: 100%; max-width: 88rem; min-width: 0; }
-.head { margin-bottom: 1rem; }
-.detail { display: grid; grid-template-columns: minmax(0, 23rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-.board { padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-#screen { display: block; width: 100%; background: #0d1117; border-radius: var(--radius-sm); cursor: crosshair; }
-.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-.under { margin: 0.75rem 0 1.5rem; }
-button, .file, input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-control); border-radius: var(--radius); min-height: var(--control-h); padding: 0.3rem 0.75rem; }
-button, .file { display: inline-flex; align-items: center; border-color: var(--border-strong); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+.err { color: var(--danger); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.err:empty { display: none; }
+
+button, .file, input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-control); border-radius: var(--radius-sm); min-height: var(--control-h); min-width: 0; padding: 0.3rem 0.75rem; }
+button, .file { display: inline-flex; align-items: center; justify-content: center; border-color: var(--border-strong); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
 :is(button, .file):hover { background: var(--surface-hover); }
-button.go { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
-button.go:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-button.del { color: var(--danger); }
-button.del:hover { background: var(--danger-bg); }
+.go { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+.go:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.del { color: var(--danger); }
+.del:hover { background: var(--danger-bg) !important; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 :focus-visible, .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .file input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
-input[type="checkbox"] { width: 1rem; height: 1rem; min-height: 0; margin: 0; flex: none; }
 input[type="range"] { padding: 0; }
-.card, #list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.card { padding: 1.25rem; max-width: 40rem; }
-.card > :first-child { margin-top: 0; }
-.card > :last-child { margin-bottom: 0; }
-#log { height: 16rem; overflow: auto; margin: 0; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); font: 0.75rem / 1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-#list { list-style: none; margin: 0 0 0.75rem; padding: 0.25rem 1.25rem; }
-#list li { padding: 0.75rem 0; }
-#list li + li { border-top: 1px solid var(--border); }
-#list p { margin: 0 0 0.5rem; color: var(--text-muted); font-size: 0.8125rem; }
-#list .err { color: var(--danger); overflow-wrap: anywhere; }
-#list button { min-height: var(--control-h-sm); padding: 0 0.6rem; font-size: 0.8125rem; }
-.name { font-weight: 600; }
-.ver { color: var(--text-muted); font-size: 0.8125rem; margin-left: 0.4rem; }
-.st { margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 500; color: var(--accent-text); background: var(--accent-soft); }
-#drop { border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: 1rem 1.25rem; }
-#drop.over { border-color: var(--accent); background: var(--accent-soft); }
-#drop p { margin: 0 0 0.6rem; }
-label.f { display: block; margin: 0.75rem 0; font-size: 0.8125rem; font-weight: 500; }
-label.c { display: flex; gap: 0.5rem; align-items: center; margin: 0.75rem 0; }
-.f :is(input, select, textarea) { display: block; width: 100%; margin-top: 0.25rem; font-size: 0.875rem; font-weight: 400; }
-.f textarea { min-height: 8rem; resize: vertical; }
-@media (pointer: coarse) { :root :is(input, textarea) { font-size: max(16px, 0.875rem); } input[type="checkbox"] { width: 1.375rem; height: 1.375rem; } }
-dialog { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 1.25rem; width: min(35rem, 94vw); }
-dialog.wide { width: min(60rem, 96vw); }
-dialog::backdrop { background: light-dark(rgb(20 18 14 / 45%), rgb(0 0 0 / 60%)); }
-#code { width: 100%; height: 60vh; font: 0.8125rem / 1.5 var(--mono); white-space: pre; tab-size: 2; }
-.msg { color: var(--danger); min-height: 1.5em; margin: 0.5rem 0; overflow-wrap: anywhere; }
-#toast { position: fixed; right: 1rem; bottom: 1rem; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm); padding: 0.6rem 1rem; border-radius: var(--radius); max-width: min(22rem, calc(100vw - 2rem)); }
-#toast:empty { display: none; }
+input[type="file"] { padding: 0.25rem; }
+::file-selector-button { font: inherit; font-weight: 500; height: calc(var(--control-h) - 0.625rem); margin-right: 0.6rem; padding: 0 0.6rem; color: var(--text); background: var(--surface-2); border: 0; border-radius: 4px; cursor: pointer; }
+textarea { resize: vertical; }
 progress { width: 100%; }
-@media (max-width: 1000px) { .detail { grid-template-columns: minmax(0, 1fr); } .board { max-width: 26rem; } }
+input[type="checkbox"] { appearance: none; position: relative; flex: none; width: 2.25rem; height: 1.25rem; min-height: 0; margin: 0; padding: 0; border-radius: 1rem; background: var(--surface-2); cursor: pointer; transition: background 0.15s; }
+input[type="checkbox"]::before { content: ""; position: absolute; left: 3px; top: 50%; translate: 0 -50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--border-control); transition: left 0.15s; }
+input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+input[type="checkbox"]:checked::before { left: calc(100% - 0.75rem - 3px); background: var(--accent-contrast); }
+@media (forced-colors: active) { input[type="checkbox"] { appearance: auto; } input[type="checkbox"]::before { display: none; } }
+@media (pointer: coarse) { :root :is(input, select, textarea) { font-size: max(16px, 0.875rem); } }
+
+main { max-width: 80rem; margin-inline: auto; padding: 1.75rem clamp(1.5rem, 3vw, 2.5rem); }
+.head { display: flex; align-items: center; gap: 0.85rem; margin-bottom: 1.25rem; }
+.head svg { flex: none; width: 2.5rem; height: 2.5rem; fill: none; stroke: var(--accent-contrast); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.head rect { fill: var(--accent); stroke: none; }
+#status { display: flex; align-items: center; gap: 0.4rem; }
+#status::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; border: 1.5px solid var(--border-control); }
+#status.on::before { background: var(--ok); border-color: var(--ok); }
+.split { display: grid; grid-template-columns: 22rem minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.panel { position: relative; margin-bottom: 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.panel > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; min-height: 3.5rem; padding: 0.6rem var(--pad); }
+.panel > header > div:first-child { flex: 1 1 14rem; min-width: 0; }
+.panel > header + * { border-top: 1px solid var(--border); }
+.panel header :is(button, .file), #list button { min-height: var(--control-h-sm); padding: 0 0.7rem; font-size: 0.8125rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; padding: 0.75rem var(--pad); border-top: 1px solid var(--border); }
+.save > :first-child:not(button) { flex: 1; }
+.stage { display: grid; gap: 0.75rem; padding: 0.75rem; }
+#screen { display: block; width: 100%; background: #0d1117; border-radius: 4px; cursor: crosshair; }
+.pair { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.5rem 0.75rem; }
+.pair label { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; font-weight: 500; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.4rem 1.25rem; margin: 0; padding: 0.85rem var(--pad); font-size: 0.8125rem; }
+dt { color: var(--text-muted); }
+dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+
+.tabs { display: flex; gap: 1.25rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); }
+.tabs a { display: flex; align-items: center; gap: 0.4rem; height: 2.5rem; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 500; text-decoration: none; }
+.tabs a:hover { color: var(--text); }
+.tabs a[aria-current] { color: var(--text); border-color: var(--accent); }
+#count { min-width: 1.4rem; padding: 0 0.4rem; border-radius: 1rem; background: var(--surface-hover); font-size: 0.75rem; line-height: 1.4rem; text-align: center; }
+
+#list { list-style: none; margin: 0; padding: 0; }
+#list li { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; min-height: 3.5rem; padding: 0.65rem var(--pad); }
+#list li + li { border-top: 1px solid var(--border); }
+#list li > :first-child { flex: 1 1 14rem; min-width: 0; }
+#list li > .row { margin-left: auto; }
+#list .show { min-width: 4.5rem; }
+.name { font-weight: 600; margin-right: 0.6rem; }
+.st { margin-left: 0.6rem; padding: 0.1rem 0.45rem; border-radius: 4px; font-size: 0.75rem; font-weight: 500; white-space: nowrap; color: var(--ok); background: var(--ok-bg); }
+[data-tab] > .muted { margin-bottom: 1.25rem; }
+.over { outline: 2px dashed var(--accent); outline-offset: 0.35rem; }
+.menu { position: relative; }
+.menu[open] { z-index: 10; }
+.menu summary { display: grid; place-items: center; width: var(--control-h-sm); height: var(--control-h-sm); list-style: none; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary:hover, .menu[open] summary { background: var(--surface-hover); }
+.menu svg { width: 1.1rem; height: 1.1rem; stroke: currentcolor; stroke-width: 2.6; stroke-linecap: round; }
+.pop { position: absolute; right: 0; top: calc(100% + 0.35rem); display: grid; gap: 2px; min-width: 10rem; padding: 0.35rem; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
+.pop button { justify-content: flex-start; border-color: transparent; background: none; font-weight: 400; }
+
+.fields { padding: 0.35rem var(--pad); }
+.fields label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 20rem); align-items: center; gap: 0.35rem 1.5rem; padding: 0.6rem 0; font-weight: 500; }
+.fields label + label { border-top: 1px solid var(--border); }
+.fields label :is(input, select, textarea) { font-weight: 400; }
+.fields label:has(textarea) { grid-template-columns: minmax(0, 1fr); }
+.fields textarea { min-height: 8rem; }
+.fields label.c { display: flex; flex-direction: row-reverse; justify-content: space-between; min-height: 3.45rem; }
+#log { height: 30rem; overflow: auto; margin: 0; padding: 0.75rem var(--pad); font: 0.75rem / 1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+dialog { color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 0; width: min(40rem, 96vw); max-height: 92dvh; }
+dialog.wide { width: min(64rem, 96vw); }
+dialog h2 { padding: 1rem var(--pad); border-bottom: 1px solid var(--border); }
+dialog .save { position: sticky; bottom: 0; background: var(--surface); }
+dialog::backdrop { background: light-dark(rgb(20 18 14 / 45%), rgb(0 0 0 / 60%)); }
+#code { display: block; width: 100%; height: 60vh; border-width: 1px 0 0; border-color: var(--border); border-radius: 0; padding: 0.75rem var(--pad); font: 0.8125rem / 1.5 var(--mono); white-space: pre; tab-size: 2; }
+#code:focus-visible { outline-offset: -2px; }
+#toast { position: fixed; z-index: 20; right: 1rem; top: 1rem; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm); padding: 0.6rem 1rem; border-radius: var(--radius-sm); max-width: min(22rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+#toast:empty { display: none; }
+
+@media (min-width: 961px) and (min-height: 700px) { .side { position: sticky; top: 1.75rem; } }
+@media (max-width: 960px) {
+  .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .side { display: contents; }
+  .side > :not(.stage) { order: 1; }
+  .stage { width: min(100%, 26rem); }
+}
 @media (max-width: 760px) {
-  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  aside { position: static; height: auto; gap: 0.25rem; padding: 0.5rem 0.75rem; border-right: 0; border-bottom: 1px solid var(--border); }
-  nav { flex-direction: row; flex-wrap: wrap; }
-  aside .muted { display: none; }
+  :root { --pad: 1rem; }
   main { padding: 1.25rem 0.75rem; }
+  .stage { width: 100%; }
+  .tabs { gap: 0; }
+  .tabs a { flex: 1; justify-content: center; }
+  .fields label:not(.c) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
 </head>
 <body>
-<div class="shell">
-<aside>
-  <span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M7.5 9h17v11h-17zM12.5 24h7M16 20v4"/></svg>CYD-M</span>
-  <nav><a href="#plugins">Plugins</a><a href="#s-hub">Hub</a><a href="#s-display">Display</a><a href="#s-update">Update</a></nav>
-  <p class="muted">Version <span id="ver"></span></p>
-</aside>
 <main>
-<div class="head"><h1 id="title">CYD-M</h1><span id="status" class="muted">Connecting</span></div>
-<div class="detail">
-<div>
-  <div class="board"><img id="screen" alt="Current contents of the display. Click to tap." draggable="false"></div>
-  <div class="row under">
-    <button id="home">Home</button><button id="shot">Refresh</button>
-    <label class="row"><input type="checkbox" id="live"> Live</label>
-  </div>
-  <h2>Log</h2><pre id="log" tabindex="0"></pre>
+<div class="head">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M7.5 9h17v11h-17zM12.5 24h7M16 20v4"/></svg>
+  <div><h1 id="title">CYD-M</h1><span id="status" class="muted" role="status">Connecting</span></div>
+</div>
+<div class="split">
+<div class="side">
+  <section class="panel stage">
+    <img id="screen" alt="Current contents of the display. Click to tap." draggable="false">
+    <div class="pair"><button id="home">Home screen</button><button id="shot">Refresh</button><label><input type="checkbox" id="live"> Live</label></div>
+  </section>
+  <section class="panel"><header><h2>Details</h2></header><dl id="details"></dl></section>
 </div>
 <div>
-  <section id="plugins"><h2>Plugins</h2>
-    <ul id="list"></ul>
-    <p id="storage" class="muted"></p>
-    <div id="drop"><p class="muted">Drop a .lua file here. Uploading a file with the same name updates that plugin and keeps its settings.</p>
-      <div class="row"><label class="file">Upload plugin<input type="file" id="up" accept=".lua" multiple></label><button id="new">Write a new one</button></div></div>
-  </section>
-  <section id="s-hub"><h2>Hub</h2>
-    <form class="card" id="hub">
-      <p class="muted">A CYD-M Hub manages several displays in one place. It gets full control over this one.</p>
-      <label class="f">Hub address<input name="url" placeholder="http://192.168.1.10:8080" maxlength="120"></label>
-      <p id="hubstatus"></p>
-      <button class="go">Save hub</button>
+  <nav class="tabs" aria-label="Parts of this page"><a href="#plugins">Plugins <span id="count"></span></a><a href="#settings">Settings</a><a href="#update">Update</a><a href="#logs">Log</a></nav>
+  <div data-tab="plugins">
+    <section class="panel" id="drop">
+      <header><div><h2>Plugins</h2><p id="storage" class="muted"></p></div>
+        <div class="row"><button id="new">New plugin</button><label class="file go">Upload<input type="file" id="up" accept=".lua" multiple></label></div></header>
+      <ul id="list"></ul>
+    </section>
+    <p class="muted">You can also drop .lua files on this page. One with the same file name updates that plugin and keeps its settings.</p>
+  </div>
+  <div data-tab="settings">
+    <form class="panel" id="device">
+      <header><h2>Display</h2><div class="row"><button type="button" id="cal">Calibrate touch</button><button type="button" id="detect">Detect panel again</button></div></header>
+      <div class="fields">
+        <label>Name<input name="name" maxlength="40" required></label>
+        <label>Start with<select name="autostart"></select></label>
+        <label>Brightness<input type="range" name="brightness" min="5" max="255"></label>
+        <label>Dim after minutes without a touch (0 = never)<input type="number" name="dim" min="0" max="1440"></label>
+        <label>Time zone (POSIX format)<input name="tz" maxlength="60"></label>
+        <label class="c"><input type="checkbox" name="flip"> Rotate by 180 degrees</label>
+        <label class="c"><input type="checkbox" name="invert"> Invert colours (if the screen looks like a negative)</label>
+      </div>
+      <div class="save"><button class="go">Save display</button></div>
     </form>
-  </section>
-  <section id="s-display"><h2>Display</h2>
-    <form class="card" id="device">
-      <label class="f">Name<input name="name" maxlength="40" required></label>
-      <label class="f">Brightness<input type="range" name="brightness" min="5" max="255"></label>
-      <label class="f">Dim after minutes without a touch (0 = never)<input type="number" name="dim" min="0" max="1440"></label>
-      <label class="f">Start with<select name="autostart"></select></label>
-      <label class="c"><input type="checkbox" name="flip"> Rotate by 180 degrees</label>
-      <label class="c"><input type="checkbox" name="invert"> Invert colours (if the screen looks like a negative)</label>
-      <label class="f">Time zone (POSIX format)<input name="tz" maxlength="60"></label>
-      <div class="row"><button class="go">Save display</button><button type="button" id="cal">Calibrate touch</button><button type="button" id="detect">Detect panel again</button></div>
-      <p id="panel" class="muted"></p>
+    <form class="panel" id="hub">
+      <header><div><h2>Hub</h2><p class="muted">A CYD-M Hub manages several displays in one place. It gets full control over this one.</p></div></header>
+      <div class="fields"><label>Hub address<input name="url" placeholder="http://192.168.1.10:8080" maxlength="120"></label></div>
+      <div class="save"><p id="hubstatus" class="muted"></p><button class="go">Save hub</button></div>
     </form>
-  </section>
-  <section id="s-update"><h2>Update CYD-M</h2>
-    <form class="card" id="fw">
-      <p class="muted">Plugins and settings are kept.</p>
-      <label class="f">firmware.bin<input type="file" name="bin" accept=".bin" required></label>
-      <progress max="1" value="0" hidden></progress><div class="msg" role="alert"></div>
-      <button class="go">Install update</button>
+  </div>
+  <div data-tab="update">
+    <form class="panel" id="fw">
+      <header><div><h2>Update CYD-M</h2><p class="muted">Plugins and settings are kept.</p></div></header>
+      <div class="fields"><label>firmware.bin<input type="file" name="bin" accept=".bin" required></label></div>
+      <div class="save"><div><progress max="1" value="0" hidden></progress><div class="msg err" role="alert"></div></div><button class="go">Install update</button></div>
     </form>
-  </section>
-  <section id="s-about"><h2>About</h2>
-    <p class="muted">Copyright (C) 2026 RayvenClaw. CYD-M is free software: you may pass it on and change it under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>. It comes without any warranty. <a href="https://github.com/RayvenClaw/cydm">Source, additional permission and licenses of included works</a></p>
-  </section>
+    <section class="panel"><header><div><h2>About</h2>
+      <p class="muted">Copyright (C) 2026 RayvenClaw. CYD-M is free software: you may pass it on and change it under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>. It comes without any warranty. <a href="https://github.com/RayvenClaw/cydm">Source, additional permission and licenses of included works</a></p></div></header></section>
+  </div>
+  <div data-tab="logs"><section class="panel"><header><h2>Log</h2></header><pre id="log" tabindex="0"></pre></section></div>
 </div>
 </div>
 </main>
-</div>
-<dialog id="set"><h2></h2><form><div class="fields"></div><div class="msg" role="alert"></div>
-  <div class="row"><button class="go">Save settings</button><button type="button" class="x">Cancel</button></div></form></dialog>
-<dialog id="edit" class="wide"><h2>Edit plugin</h2><form>
-  <label class="f">File name<input name="id" pattern="[a-z0-9_\-]{1,24}" required title="a-z, 0-9, - and _, up to 24 characters"></label>
-  <textarea id="code" spellcheck="false" aria-label="Plugin source"></textarea><div class="msg" role="alert"></div>
-  <div class="row"><button class="go">Save and show</button><button type="button" class="x">Cancel</button></div></form></dialog>
+<dialog id="set"><h2></h2><form><div class="fields"></div>
+  <div class="save"><div class="msg err" role="alert"></div><button type="button" class="x">Cancel</button><button class="go">Save settings</button></div></form></dialog>
+<dialog id="edit" class="wide"><h2></h2><form>
+  <div class="fields"><label>File name<input name="id" pattern="[a-z0-9_\-]{1,24}" required title="a-z, 0-9, - and _, up to 24 characters"></label></div>
+  <textarea id="code" spellcheck="false" aria-label="Plugin source"></textarea>
+  <div class="save"><div class="msg err" role="alert"></div><button type="button" class="x">Cancel</button><button class="go">Save and show</button></div></form></dialog>
 <div id="toast" role="status"></div>
 <script>
 const $ = (s, r = document) => r.querySelector(s);
@@ -204,6 +245,19 @@ return {
   start = start,
 }
 `;
+// The part of the page in the address, for example #settings.
+function tab() {
+  const all = [...document.querySelectorAll('[data-tab]')], here = all.find(t => t.dataset.tab === location.hash.slice(1)) || all[0];
+  for (const t of all) t.hidden = t !== here;
+  for (const a of document.querySelectorAll('.tabs a')) a.hash.slice(1) === here.dataset.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  $('#log').scrollTop = $('#log').scrollHeight;
+}
+addEventListener('hashchange', tab);
+tab();
+const online = (on, why = '') => { $('#status').className = on ? 'muted on' : 'muted'; const t = on ? 'Online' : 'Not responding: ' + why; if ($('#status').textContent !== t) $('#status').textContent = t; };
+addEventListener('click', e => { for (const m of document.querySelectorAll('.menu[open]')) if (!m.contains(e.target)) m.open = false; });
+addEventListener('keydown', e => { const m = e.key === 'Escape' && $('.menu[open]'); if (m) { m.open = false; $('summary', m).focus(); } });
+
 let state = null, logNext = 0, frame = 0, toastTimer;
 
 function toast(t) { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').textContent = '', 4000); }
@@ -227,12 +281,21 @@ const later = () => setTimeout(act(shot), 500);
 
 async function load() {
   state = await (await api('GET', 'state')).json();
-  $('#status').textContent = `${state.ip} on ${state.ssid} (${state.rssi} dBm), ${Math.round(state.heap / 1024)} KB free, up ${Math.floor(state.uptime / 60)} min`;
-  $('#ver').textContent = state.version;
+  state.plugins.sort((a, b) => a.name.localeCompare(b.name));
+  online(true);
+  const up = Math.floor(state.uptime / 60), mb = state.storage.card_mb;
+  $('#details').replaceChildren(...Object.entries({
+    Version: state.version, Address: state.ip, 'Wi-Fi': `${state.ssid}, ${state.rssi} dBm`, 'Free memory': Math.round(state.heap / 1024) + ' KB',
+    'Plugins on': mb ? `SD card, ${(mb / 1024).toFixed(1)} GB` : 'Internal memory',
+    'Running for': up < 60 ? up + ' min' : up < 1440 ? `${Math.floor(up / 60)} h ${up % 60} min` : `${Math.floor(up / 1440)} days ${Math.floor(up % 1440 / 60)} h`,
+    Panel: `${state.device.width}x${state.device.height}, ${state.device.panel}`,
+  }).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
+  $('#count').textContent = state.plugins.length;
+  const open = $('.menu[open]')?.closest('li').dataset.id;
   $('#list').replaceChildren(...state.plugins.map(row));
-  if (!state.plugins.length) $('#list').append(el('li', { textContent: 'No plugins yet. Upload one below.' }));
-  $('#panel').textContent = `${state.device.width}x${state.device.height}, ${state.device.panel}`;
-  $('#storage').textContent = state.storage.card_mb ? `Stored on the SD card (${(state.storage.card_mb / 1024).toFixed(1)} GB), up to 128 KB each.` : 'Stored in the display, up to 32 KB each. With a micro SD card, up to 128 KB.';
+  for (const li of $('#list').children) if (li.dataset.id === open) $('.menu', li).open = true;
+  if (!state.plugins.length) $('#list').append(el('li', { textContent: 'No plugins yet. Upload one, or write a new one.' }));
+  $('#storage').textContent = mb ? 'Up to 128 KB each' : 'Up to 32 KB each, with a micro SD card up to 128 KB';
   $('#screen').style.aspectRatio = state.device.width / state.device.height;
   document.title = state.device.name + ' - CYD-M';
   $('#title').textContent = state.device.name;
@@ -252,17 +315,18 @@ async function load() {
 function row(p) {
   const btn = (t, fn, c = '') => el('button', { textContent: t, className: c, onclick: act(fn) });
   const on = p.id === state.active;
-  const li = el('li', {},
-    el('div', {}, el('span', { className: 'name', textContent: p.name }), el('span', { className: 'ver', textContent: p.version }), on ? el('span', { className: 'st', textContent: 'On screen' }) : ''),
-    el('p', { textContent: p.description }));
-  if (p.error) li.append(el('p', { className: 'err', textContent: p.error }));
-  const r = el('div', { className: 'row' }, btn(on ? 'Restart' : 'Show', () => run(p.id), on ? '' : 'go'));
-  if (p.settings.length) r.append(btn('Settings', () => settings(p)));
-  r.append(btn('Edit', () => edit(p.id)), btn('Delete', async () => {
-    if (!confirm(`Delete ${p.name} and its settings?`)) return;
-    await api('DELETE', 'plugin?id=' + q(p.id)); await load(); later();
-  }, 'del'));
-  li.append(r);
+  const about = el('div', {}, el('span', { className: 'name', textContent: p.name }), el('span', { className: 'muted', textContent: p.version }), on ? el('span', { className: 'st', textContent: 'On screen' }) : '',
+    el('p', { className: 'muted', textContent: p.description }));
+  if (p.error) about.append(el('p', { className: 'err', textContent: p.error }));
+  const more = el('details', { className: 'menu' }, el('summary', { title: 'More for ' + p.name, innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></svg>' }),
+    el('div', { className: 'pop' }, btn('Edit', () => { more.open = false; return edit(p.id); }), btn('Delete', async () => {
+      if (!confirm(`Delete ${p.name} and its settings?`)) return;
+      more.open = false;
+      await api('DELETE', 'plugin?id=' + q(p.id)); await load(); later();
+    }, 'del')));
+  $('summary', more).ariaLabel = 'More for ' + p.name;
+  const li = el('li', {}, about, el('div', { className: 'row' }, p.settings.length ? btn('Settings', () => settings(p)) : '', btn(on ? 'Restart' : 'Show', () => run(p.id), 'show'), more));
+  li.dataset.id = p.id;
   return li;
 }
 async function run(id) { await api('POST', 'run?id=' + q(id)); await load(); later(); }
@@ -276,7 +340,7 @@ function settings(p) {
     const i = s.type === 'lines' ? el('textarea', { name: s.key, value: v })
       : el('input', { name: s.key, value: v, type: s.type === 'secret' ? 'password' : s.type === 'number' ? 'number' : 'text', step: 'any', autocomplete: 'off' });
     if (s.type === 'secret' && p.secrets.includes(s.key)) i.placeholder = 'Saved. Leave empty to keep it.';
-    return el('label', { className: 'f' }, s.label, i);
+    return el('label', {}, s.label, i);
   }));
   $('.msg', d).textContent = '';
   $('form', d).onsubmit = async e => {
@@ -306,6 +370,7 @@ async function edit(id) {
   const d = $('#edit'), f = $('form', d);
   $('#code').value = id ? await (await api('GET', 'plugin?id=' + q(id))).text() : TEMPLATE;
   f.elements.id.value = id || ''; f.elements.id.readOnly = !!id;
+  $('h2', d).textContent = id ? 'Edit ' + state.plugins.find(p => p.id === id).name : 'New plugin';
   $('.msg', d).textContent = '';
   f.onsubmit = async e => {
     e.preventDefault();
@@ -349,7 +414,7 @@ for (const x of document.querySelectorAll('.x')) x.onclick = () => x.closest('di
 const drop = $('#drop');
 addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
-addEventListener('drop', act(async e => { e.preventDefault(); drop.classList.remove('over'); await upload([...e.dataTransfer.files].filter(f => /\.lua$/i.test(f.name))); }));
+addEventListener('drop', act(async e => { e.preventDefault(); drop.classList.remove('over'); location.hash = 'plugins'; await upload([...e.dataTransfer.files].filter(f => /\.lua$/i.test(f.name))); }));
 $('#device').onsubmit = act(async e => {
   e.preventDefault(); const f = e.target;
   await api('POST', 'device', JSON.stringify({ brightness: Number(f.brightness.value), flip: f.flip.checked, invert: f.invert.checked, tz: f.tz.value, name: f.elements.name.value, dim: Number(f.dim.value), autostart: f.autostart.value }));
@@ -372,8 +437,8 @@ $('#fw').onsubmit = e => {
 };
 (async function tick() {
   if (!document.hidden) {
-    try { if (!state) { await load(); await shot(); } await poll(); if ($('#live').checked) await shot(); }
-    catch (e) { $('#status').textContent = 'Not responding: ' + e.message; }
+    try { if (!state) { await load(); await shot(); } await poll(); online(true); if ($('#live').checked) await shot(); }
+    catch (e) { online(false, e.message); }
   }
   setTimeout(tick, 2000);
 })();

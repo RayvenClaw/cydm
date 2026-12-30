@@ -26,6 +26,8 @@ fn icon(name: &str) -> Markup {
         "search" => "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5",
         "add" => "M12 5v14M5 12h14",
         "edit" => "M5 19l1-4L16.5 4.5l3 3L9 18z",
+        "more" => "M5.5 12h.01M12 12h.01M18.5 12h.01",
+        "back" => "M14 6l-6 6 6 6",
         _ => "M10 4H5v16h5M14 8l4 4-4 4M18 12H9",
     };
     html! { svg.icon viewBox="0 0 24 24" aria-hidden="true" { path d=(path); } }
@@ -182,7 +184,42 @@ pub fn duration(s: u64) -> String {
 }
 
 fn status(online: bool, d: &Device) -> Markup {
-    html! { @if online { span.st.success { "Online" } } @else { span.st { "Offline" } " " span.muted { "seen " (ago(d.last_seen)) } } }
+    html! { @if online { span.st.dotted.success { "Online" } } @else { span.st.dotted title={ "Seen " (ago(d.last_seen)) } { "Offline" } } }
+}
+
+fn empty(m: &Markup) -> bool {
+    m.clone().into_string().is_empty()
+}
+
+/// A titled box: every part of a page is one, so that they all line up. `more` stands at the right of the title.
+fn panel(id: &str, title: &str, note: Markup, more: Markup, body: Markup) -> Markup {
+    html! {
+        section.panel id=(id) {
+            header { div { h2 { (title) } @if !empty(&note) { p.muted { (note) } } } div.actions { (more) } }
+            (body)
+        }
+    }
+}
+
+/// Opens over the page. app.js closes it on a click elsewhere.
+fn menu(class: &str, name: Markup, label: Option<&str>, body: Markup) -> Markup {
+    html! { details class={ "menu " (class) } { summary.button aria-label=[label] title=[label] { (name) } div.pop { (body) } } }
+}
+
+/// Parts of one page. The first is what its address without `tab` shows.
+fn tabs(base: &str, here: &str, list: &[(&str, &str, Markup)]) -> Markup {
+    html! {
+        nav.tabs aria-label="Parts of this page" {
+            @for (i, (key, name, extra)) in list.iter().enumerate() {
+                a.active[*key == here] href={ (base) @if i > 0 { "?tab=" (key) } } aria-current=[(*key == here).then_some("page")] { (name) (extra) }
+            }
+        }
+    }
+}
+
+/// The chosen one of them, or the first.
+fn tab<'a>(q: &Query, list: &[&'a str]) -> &'a str {
+    list.iter().find(|t| q.get("tab").is_some_and(|x| x == *t)).unwrap_or(&list[0])
 }
 
 fn size(d: &Device) -> (u64, u64) {
@@ -243,10 +280,14 @@ fn search(q: &Query, to: &str, what: &str, hint: &str, refreshes: bool, more: Ma
         @let link = refreshes && !q.contains_key("q");
         @if link { noscript { a.button.search href={ (to) "?q=" @if q.contains_key("list") { "&list=1" } } { (icon("search")) (label) } } }
         form.search.js[link] role="search" action=(to) {
-                input type="search" name="q" value=(wanted(q)) placeholder=(hint) aria-label=(label) maxlength="100" autocomplete="off" autofocus[refreshes && !link && wanted(q).is_empty()];
             (more)
-            button { (icon("search")) "Search" }
-            @if q.contains_key("q") { a.button href={ (to) @if q.contains_key("list") { "?list=1" } } { "Clear" } }
+            span.find {
+                (icon("search"))
+                input type="search" name="q" value=(wanted(q)) placeholder=(hint) aria-label=(label) maxlength="100" autocomplete="off" autofocus[refreshes && !link && wanted(q).is_empty()];
+            }
+            // With scripts, the page follows what is typed.
+            button.nojs { "Search" }
+            @if q.contains_key("q") { a.button.nojs href={ (to) @if q.contains_key("list") { "?list=1" } } { "Clear" } }
         }
     }
 }
@@ -258,7 +299,7 @@ fn filtered(q: &Query) -> bool {
 fn found(q: &Query, n: usize, of: usize, what: &str) -> Markup {
     html! { @if filtered(q) {
         @if n == 0 { p.empty role="status" { "No " (what) " match" @if !wanted(q).is_empty() { " \"" (wanted(q)) "\"" } "." } }
-        @else { p.muted role="status" { (n) " of " (of) " " (what) } }
+        @else { p.muted.found role="status" { (n) " of " (of) " " (what) } }
     } }
 }
 
@@ -284,25 +325,28 @@ pub fn fleet(app: &App, q: &Query) -> Html<String> {
         .collect();
     let body = html! {
         div.head {
-            h1 { "Displays" }
+            div {
+                h1 { "Displays" }
+                @if !data.devices.is_empty() {
+                    @let on = data.devices.keys().filter(|id| app.live(id).is_some()).count();
+                    p.muted { (on) " of " (data.devices.len()) " online" }
+                }
+            }
             @if !data.devices.is_empty() {
-                (search(q, "/", "displays", "Name, address, plugin, offline", true, html! { @if as_list { input type="hidden" name="list" value="1"; } }))
+                div.actions {
+                    (search(q, "/", "displays", "Name, address, plugin, offline", true, html! { @if as_list { input type="hidden" name="list" value="1"; } }))
+                    nav.seg aria-label="View" {
+                        a.active[!as_list] href="/" aria-current=[(!as_list).then_some("page")] { "Screens" }
+                        a.active[as_list] href="/?list=1" aria-current=[as_list.then_some("page")] { "List" }
+                    }
+                }
             }
         }
         (waiting(app))
         (outdated(&data))
-        @if !data.devices.is_empty() {
-            nav.tabs aria-label="View" {
-                a.active[!as_list] href="/" aria-current=[(!as_list).then_some("page")] { "Screens" }
-                a.active[as_list] href="/?list=1" aria-current=[as_list.then_some("page")] { "List" }
-            }
-        }
         @if data.devices.is_empty() {
             p.empty { "No displays yet. On a display, open Settings, choose \"Set hub address\" and enter the address of this page. It then appears here for approval." }
         } @else { (found(q, list.len(), data.devices.len(), "displays")) }
-        @if !list.is_empty() {
-            (together(&data))
-        }
         @if !list.is_empty() && !as_list {
             ul.wall {
                 @for (id, d) in &list {
@@ -310,27 +354,30 @@ pub fn fleet(app: &App, q: &Query) -> Html<String> {
                     @let s = &d.state;
                     li id={ "card-" (id) } {
                         a.face href={ "/d/" (id) } aria-label=(d.name(id)) {
-                            @if on { (picture(id, d, false)) } @else { span.off { (icon("displays")) "Offline" } }
+                            @if on { (picture(id, d, false)) } @else { span.off { (icon("displays")) "Seen " (ago(d.last_seen)) } }
                         }
-                        div.line {
-                            label.inline { (pick(id)) a href={ "/d/" (id) } { b { (d.name(id)) } } }
-                            (status(on, d))
+                        div.about {
+                            div.line { a.title href={ "/d/" (id) } { (d.name(id)) } (status(on, d)) (pick(id)) }
+                            p.muted { (showing(d)) }
+                            div.line.facts {
+                                @if on { span title="Wi-Fi signal" { (s["rssi"]) " dBm" } span title="Free memory" { (s["heap"].as_u64().unwrap_or(0) / 1024) " KB free" } }
+                                span title="Firmware" { "v" (text(&s["version"])) }
+                            }
+                            @let bad = trouble(on, d);
+                            @let new = data.update_for(d);
+                            @if !empty(&bad) || new.is_some() {
+                                div.line.notes { (bad) @if let Some((_, f)) = new { a.st.started href={ "/d/" (id) "?tab=firmware" } { (f.version) " available" } } }
+                            }
                         }
-                        p.muted {
-                            (showing(d))
-                            @if on { ", " (s["rssi"]) " dBm, " (s["heap"].as_u64().unwrap_or(0) / 1024) " KB free" }
-                        }
-                        (trouble(on, d))
-                        @if let Some((_, f)) = data.update_for(d) { a.st.started href={ "/d/" (id) "#firmware" } { (f.version) " available" } }
                     }
                 }
             }
         }
         @if !list.is_empty() && as_list {
             div.table { table {
-                thead { tr { th.js { span.sr { "Choose" } } th { "Name" } th { "Status" } th { "Showing" } th { "Version" } th { "Wi-Fi" } th { "Free memory" } th { "Running for" } } }
+                thead { tr { th.js { span.sr { "Choose" } } th { "Name" } th { "Status" } th { "Showing" } th { "Version" } th.num { "Wi-Fi" } th.num { "Free memory" } th.num { "Running for" } } }
                 tbody {
-                    @for (id, d) in list {
+                    @for (id, d) in &list {
                         @let on = app.live(id).is_some();
                         @let s = &d.state;
                         tr id={ "row-" (id) } {
@@ -338,17 +385,18 @@ pub fn fleet(app: &App, q: &Query) -> Html<String> {
                             td { a href={ "/d/" (id) } { (d.name(id)) } }
                             td { (status(on, d)) }
                             td { (showing(d)) " " (trouble(on, d)) }
-                            td { (text(&s["version"])) @if let Some((_, f)) = data.update_for(d) { " " a.st.started href={ "/d/" (id) "#firmware" } { (f.version) " available" } } }
+                            td { (text(&s["version"])) @if let Some((_, f)) = data.update_for(d) { " " a.st.started href={ "/d/" (id) "?tab=firmware" } { (f.version) " available" } } }
                             @if on {
-                                td { (s["rssi"]) " dBm" }
-                                td { (s["heap"].as_u64().unwrap_or(0) / 1024) " KB" }
-                                td { (duration(s["uptime"].as_u64().unwrap_or(0))) }
-                            } @else { td { "-" } td { "-" } td { "-" } }
+                                td.num { (s["rssi"]) " dBm" }
+                                td.num { (s["heap"].as_u64().unwrap_or(0) / 1024) " KB" }
+                                td.num { (duration(s["uptime"].as_u64().unwrap_or(0))) }
+                            } @else { td.num.muted { "-" } td.num.muted { "-" } td.num.muted { "-" } }
                         }
                     }
                 }
             } }
         }
+        @if !list.is_empty() { (together(&data)) }
     };
     page(app, &data, "Displays", "/", refresh, q, body)
 }
@@ -370,7 +418,7 @@ fn pick(id: &str) -> Markup {
 fn together(data: &Data) -> Markup {
     let newest = data.devices.values().find_map(|d| data.update_for(d));
     html! {
-        form.card.row.js #together method="post" action="/together" {
+        form.js.idle #together method="post" action="/together" {
             button.quiet #all type="button" { "Choose all" }
             (actions(&all_plugins(data), html! { @if let Some((_, f)) = newest { option value="update" { "Update to " (f.version) } } }))
             button.primary { "Do it now" }
@@ -389,19 +437,21 @@ fn outdated(data: &Data) -> Markup {
 fn waiting(app: &App) -> Markup {
     let pending = app.pending.lock().unwrap();
     html! { @if !pending.is_empty() {
-        section.card.wait #waiting {
-            h2 { "Waiting for approval" }
-            p.muted { "Approve a display only if this code is the one under Settings on its screen. It can then be fully controlled from here." }
-            ul.lines {
+        section.panel.wait #waiting {
+            header { div { h2 { "Waiting for approval" } p.muted { "Approve a display only if this code is the one under Settings on its screen. It can then be fully controlled from here." } } }
+            ul.rows {
                 @for (id, p) in pending.iter() {
                     li id={ "new-" (id) } {
-                        span { b.code { (p.code) } small { "ID " (id) ", from " (p.ip) } }
-                        form.row method="post" action={ "/approve/" (id) } {
+                        div {
+                            b.code { (p.code) }
+                            p.muted { "ID " (id) ", from " (p.ip) }
+                            @if p.replaces { p.error { "A display with this ID is already known, but it has a different key. Approve this one only if you erased that display." } }
+                        }
+                        form.with method="post" action={ "/approve/" (id) } {
                             input type="hidden" name="code" value=(p.code);
-                            label { "Name" input name="name" value=(p.name) maxlength="40" required; }
+                            input name="name" value=(p.name) maxlength="40" required aria-label="Name" placeholder="Name";
                             button.primary { "Approve" }
                         }
-                        @if p.replaces { p.error { "A display with this ID is already known, but it has a different key. Approve this one only if you erased that display." } }
                     }
                 }
             }
@@ -411,22 +461,14 @@ fn waiting(app: &App) -> Markup {
 
 pub fn device(app: &App, id: &str, q: &Query) -> Html<String> {
     let on = app.live(id).is_some();
-    let errors = plugin_errors(app, id);
     let data = app.data.lock().unwrap();
     let Some(d) = data.devices.get(id) else { return missing(app, &data, "display") };
     let s = &d.state;
     let dev = &s["device"];
     let (w, h) = size(d);
     let act = |path: &str| format!("/d/{id}/{path}");
-    let all: Vec<&Value> = s["plugins"].as_array().into_iter().flatten().collect();
-    let list: Vec<&Value> = all
-        .iter()
-        .copied()
-        .filter(|p| {
-            let failed = errors.contains_key(text(&p["id"])) || !text(&p["error"]).is_empty();
-            matches(wanted(q), &[text(&p["id"]), text(&p["name"]), text(&p["description"]), if failed { "error" } else { "" }])
-        })
-        .collect();
+    let here = tab(q, &["plugins", "settings", "firmware", "activity"]);
+    let count = s["plugins"].as_array().map_or(0, Vec::len);
     page(
         app,
         &data,
@@ -436,140 +478,72 @@ pub fn device(app: &App, id: &str, q: &Query) -> Html<String> {
         q,
         html! {
             div.head {
-                div.actions { h1 { (d.name(id)) } (status(on, d)) }
-                details.rename {
-                    summary.button { (icon("edit")) "Rename" }
-                    form.row method="post" action=(act("name")) {
-                        label { "Name" input name="name" value=(d.name(id)) maxlength="40" required; }
+                div.line { h1 { (d.name(id)) } (status(on, d)) @if !on { span.muted { "seen " (ago(d.last_seen)) } } }
+                (menu("rename", html! { (icon("edit")) "Rename" }, None, html! {
+                    form.with method="post" action=(act("name")) {
+                        input name="name" value=(d.name(id)) maxlength="40" required aria-label="Name";
                         button.primary { "Save name" }
                     }
-                }
+                }))
             }
-            div.detail {
-                div {
+            div.split {
+                div.side {
                     @if on {
-                        (board(id, d))
-                        @if dev["brightness"].is_u64() {
-                            form.slider #brightness method="post" action=(act("brightness")) data-auto {
-                                label { span { "Brightness" } input type="range" name="brightness" min="5" max="255" value=(dev["brightness"]); }
-                                noscript { button { "Set" } }
+                        section.panel.stage #stage {
+                            (board(id, d))
+                            @if dev["brightness"].is_u64() {
+                                form.slider #brightness method="post" action=(act("brightness")) data-auto {
+                                    label { span { "Brightness" } input type="range" name="brightness" min="5" max="255" value=(dev["brightness"]); }
+                                    noscript { button { "Set" } }
+                                }
+                            }
+                            div.pair #controls {
+                                form method="post" action=(act("run")) { button name="plugin" value="" { "Home screen" } }
+                                form method="post" action=(act("restart")) { button { "Restart" } }
                             }
                         }
-                        div.actions #controls {
-                            form method="post" action=(act("run")) { button name="plugin" value="" { "Home screen" } }
-                            form method="post" action=(act("restart")) { button { "Restart" } }
+                    }
+                    (panel("details", "Details", html! {}, html! {}, html! {
+                        dl {
+                            dt { "Version" } dd { (text(&s["version"])) }
+                            dt { "Address" } dd { @let ip = text(&s["ip"]); a href={ "http://" (ip) } { (ip) } }
+                            dt { "Wi-Fi" } dd { (text(&s["ssid"])) ", " (s["rssi"]) " dBm" }
+                            dt { "Free memory" } dd { (s["heap"].as_u64().unwrap_or(0) / 1024) " KB, lowest " (s["min_heap"].as_u64().unwrap_or(0) / 1024) " KB" }
+                            @if let Some(mb) = s["storage"]["card_mb"].as_u64() {
+                                dt { "Plugins on" } dd { @if mb == 0 { "Internal memory" } @else { (format!("SD card, {:.1} GB", mb as f64 / 1024.0)) } }
+                            }
+                            dt { "Running for" } dd { (duration(s["uptime"].as_u64().unwrap_or(0))) }
+                            @if !s["restart"].is_null() { dt { "Last restart" } dd { (text(&s["restart"])) } }
+                            dt { "Panel" } dd { (w) "x" (h) ", " (text(&dev["panel"])) }
+                            dt { "ID" } dd { (id) }
                         }
-                    }
-                    (device_firmware(app, &data, id, d, on))
-                    dl.card #details {
-                        dt { "Version" } dd { (text(&s["version"])) }
-                        dt { "Address" } dd { @let ip = text(&s["ip"]); a href={ "http://" (ip) } { (ip) } }
-                        dt { "Wi-Fi" } dd { (text(&s["ssid"])) ", " (s["rssi"]) " dBm" }
-                        dt { "Free memory" } dd { (s["heap"].as_u64().unwrap_or(0) / 1024) " KB, lowest " (s["min_heap"].as_u64().unwrap_or(0) / 1024) " KB" }
-                        @if let Some(mb) = s["storage"]["card_mb"].as_u64() {
-                            dt { "Plugins on" } dd { @if mb == 0 { "Internal memory" } @else { (format!("SD card, {:.1} GB", mb as f64 / 1024.0)) } }
-                        }
-                        dt { "Running for" } dd { (duration(s["uptime"].as_u64().unwrap_or(0))) }
-                        @if !s["restart"].is_null() { dt { "Last restart" } dd { (text(&s["restart"])) } }
-                        dt { "Panel" } dd { (w) "x" (h) ", " (text(&dev["panel"])) }
-                        dt { "ID" } dd { (id) }
-                    }
-                    @if let Some(h) = app.history.lock().unwrap().get(id).filter(|h| h.len() > 1) {
-                        section #history { h2 { "Last 24 hours" } (chart(h, "Wi-Fi signal", "dBm", |s| s.1)) (chart(h, "Free memory", "KB", |s| s.2)) }
-                    }
-                    @if on {
-                        section #log {
-                            h2 { "Log" }
-                            pre.log.js tabindex="0" aria-label="Log, newest line first" { (log_text(app, id)) }
-                            noscript { iframe.log src=(act("log")) title="Log" {} }
-                        }
-                    }
+                    }))
                 }
                 div {
-                    section #plugins {
-                        h2 { "Plugins" }
-                        (add_plugins(&data, id, d, on))
-                        // A handful is seen at a glance.
-                        @if all.len() > 5 || q.contains_key("q") { (search(q, &format!("/d/{id}#plugins"), "plugins", "Name or description", false, html! {})) }
-                        (found(q, list.len(), all.len(), "plugins"))
-                        @if !list.is_empty() || wanted(q).is_empty() { ul.lines.card {
-                            @for p in list {
-                                @let pid = text(&p["id"]);
-                                @let managed = d.installed.contains_key(pid);
-                                @let library = data.plugins.get(pid);
-                                li id={ "p-" (pid) } {
-                                    div {
-                                        b { (text(&p["name"])) } " " span.muted { (text(&p["version"])) @if managed { @if !text(&p["version"]).is_empty() { ", " } "from the library" } }
-                                        @if s["active"] == pid { " " span.st.success { "On screen" } }
-                                        @if on && managed && !errors.contains_key(pid) && library.is_some_and(|l| p["hash"] != l.hash.as_str()) { " " span.st.started { "Updating" } }
-                                        p.muted { (text(&p["description"])) }
-                                        @if !text(&p["error"]).is_empty() { p.error { (text(&p["error"])) } }
-                                        @if let Some(e) = errors.get(pid) { p.error { "The library version was refused: " (e) } }
-                                    }
-                                    @if on {
-                                        div.actions {
-                                            form method="post" action=(act("run")) { button.primary name="plugin" value=(pid) { "Show" } }
-                                            @if p["settings"].as_array().is_some_and(|s| !s.is_empty()) { a.button href=(act(&format!("plugin/{pid}"))) { "Settings" } }
-                                            @if managed { a.button href={ "/plugins/" (pid) } { "Library" } }
-                                            @else {
-                                                @if library.is_some() { form method="post" action=(act("install")) { button name="plugin" value=(pid) title="Replaces this copy and keeps its settings" { "Use the library's version" } } }
-                                                form method="post" action=(act(&format!("plugin/{pid}/library"))) { button { "Copy to library" } }
-                                            }
-                                            (confirm("Delete", "Delete it and its settings from this display", &act(&format!("plugin/{pid}/delete"))))
-                                        }
-                                    }
-                                }
+                    (tabs(&format!("/d/{id}"), here, &[
+                        ("plugins", "Plugins", html! { @if count > 0 { span.count { (count) } } }),
+                        ("settings", "Settings", html! {}),
+                        ("firmware", "Firmware", html! { @if let Some((_, f)) = data.update_for(d) { span.count.wait title={ (f.version) " available" } { (f.version) } } }),
+                        ("activity", "Activity", html! {}),
+                    ]))
+                    @match here {
+                        "settings" => (device_settings(d, on, &act)),
+                        "firmware" => (device_firmware(app, &data, id, d, on)),
+                        "activity" => {
+                            @if let Some(h) = app.history.lock().unwrap().get(id).filter(|h| h.len() > 1) {
+                                (panel("history", "Last 24 hours", html! {}, html! {}, html! {
+                                    div.charts { (chart(h, "Wi-Fi signal", "dBm", |s| s.1)) (chart(h, "Free memory", "KB", |s| s.2)) }
+                                }))
                             }
-                            @for pid in d.installed.keys().filter(|p| d.plugin(p).is_none() && matches(wanted(q), &[p, data.about(p).name])) {
-                                @let error = errors.get(pid);
-                                li id={ "p-" (pid) } {
-                                    div {
-                                        b { (data.about(pid).name) } " "
-                                        @if let Some(e) = error { span.st.failure { "Not installed" } p.error { (e) } }
-                                        @else if on { span.st.started { "Installing" } }
-                                        @else { span.st { "Waiting for the display" } }
-                                    }
-                                    div.actions {
-                                        @if error.is_some() { form method="post" action=(act("install")) { button name="plugin" value=(pid) { "Try again" } } }
-                                        form method="post" action=(act("uninstall")) { button name="plugin" value=(pid) { @if error.is_some() { "Dismiss" } @else { "Cancel" } } }
-                                    }
-                                }
-                            }
-                            @if all.is_empty() && d.installed.is_empty() { li { span.muted { "No plugins yet." } } }
-                        } }
-                    }
-                    // Also offline, so what somebody is entering survives a short interruption.
-                    @if dev.is_object() {
-                        section #settings {
-                            h2 { "Display settings" }
-                            form.card method="post" action=(act("device")) {
-                                label { "Dim after minutes without a touch (0 = never)" input type="number" name="dim" min="0" max="1440" value=(dev["dim"]); }
-                                @if let Some(auto) = dev["autostart"].as_str() {
-                                    label { "Start with" select name="autostart" {
-                                        option value="" { "What was on screen last" }
-                                        @for p in s["plugins"].as_array().into_iter().flatten() {
-                                            option value=(text(&p["id"])) selected[p["id"] == auto] { (text(&p["name"])) }
-                                        }
-                                        // Perhaps on an SD card that is not in.
-                                        @if !auto.is_empty() && d.plugin(auto).is_none() { option value=(auto) selected { (auto) " (missing)" } }
-                                    } }
-                                }
-                                label.inline { input type="checkbox" name="flip" value="1" checked[dev["flip"] == true]; "Rotate by 180 degrees" }
-                                label.inline { input type="checkbox" name="invert" value="1" checked[dev["invert"] == true]; "Invert colours" }
-                                label { "Time zone (POSIX format)" input name="tz" value=(text(&dev["tz"])) maxlength="60"; }
-                                button.primary disabled[!on] { "Save display settings" }
+                            (panel("activity", "Activity", html! {}, html! {}, events(&data, data.events.iter().rev().filter(|e| e.device == id).take(8), false)))
+                            @if on {
+                                (panel("log", "Log", html! { "Newest line first" }, html! {}, html! {
+                                    pre.log.js tabindex="0" aria-label="Log, newest line first" { (log_text(app, id)) }
+                                    noscript { iframe.log src=(act("log")) title="Log" {} }
+                                }))
                             }
                         }
-                    }
-                    (rotation(d, &act("rotation")))
-                    section #activity {
-                        h2 { "Activity" }
-                        (events(&data, data.events.iter().rev().filter(|e| e.device == id).take(8), false))
-                    }
-                    section #remove {
-                        h2 { "Remove" }
-                        p { "The hub forgets this display. Its plugins and settings stay on it." }
-                        (confirm("Remove display", "Yes, remove it", &act("forget")))
+                        _ => (device_plugins(app, &data, id, d, on, q)),
                     }
                 }
             }
@@ -577,35 +551,153 @@ pub fn device(app: &App, id: &str, q: &Query) -> Html<String> {
     )
 }
 
-/// Library plugins that the display does not have, and an upload that goes to both.
-fn add_plugins(data: &Data, id: &str, d: &Device, on: bool) -> Markup {
-    let limit = d.state["storage"]["limit"].as_u64().map_or(SMALL_PLUGIN, |n| n as usize);
-    let list: Vec<_> = data.plugins.iter().filter(|(p, _)| !d.installed.contains_key(*p) && d.plugin(p).is_none()).collect();
-    html! {
-        details.add #add open[d.state["plugins"].as_array().is_none_or(|p| p.is_empty()) && d.installed.is_empty()] {
-            summary.button.primary { (icon("add")) "Add plugins" }
-            div.card {
-                @if !on { p.muted { "This display is offline. It gets new plugins as soon as it is back." } }
-                form.row method="post" enctype="multipart/form-data" action={ "/d/" (id) "/plugins" } data-drop=".lua" {
-                    label { "Your own .lua files, or drop them on this page" input type="file" name="file" accept=".lua" multiple required; }
-                    button { "Upload and install" }
+fn device_plugins(app: &App, data: &Data, id: &str, d: &Device, on: bool, q: &Query) -> Markup {
+    let errors = plugin_errors(app, id);
+    let s = &d.state;
+    let act = |path: &str| format!("/d/{id}/{path}");
+    let mut all: Vec<&Value> = s["plugins"].as_array().into_iter().flatten().collect();
+    all.sort_by_key(|p| text(&p["name"]).to_lowercase());
+    let list: Vec<&Value> = all
+        .iter()
+        .copied()
+        .filter(|p| {
+            let failed = errors.contains_key(text(&p["id"])) || !text(&p["error"]).is_empty();
+            matches(wanted(q), &[text(&p["id"]), text(&p["name"]), text(&p["description"]), if failed { "error" } else { "" }])
+        })
+        .collect();
+    let coming: Vec<&String> =
+        d.installed.keys().filter(|p| d.plugin(p).is_none() && matches(wanted(q), &[p.as_str(), data.about(p).name])).collect();
+    let more = html! {
+        // A handful is seen at a glance.
+        @if all.len() > 5 || q.contains_key("q") { (search(q, &format!("/d/{id}"), "plugins", "Name or description", false, html! {})) }
+        (add_plugins(data, id, d, on))
+    };
+    panel(
+        "plugins",
+        "Plugins",
+        html! {},
+        more,
+        html! {
+            (found(q, list.len(), all.len(), "plugins"))
+            @if all.is_empty() && d.installed.is_empty() { p.empty { "No plugins yet. \"Add plugins\" has everything in the library." } }
+            ul.rows {
+                @for pid in coming {
+                    @let error = errors.get(pid);
+                    li id={ "p-" (pid) } {
+                        div {
+                            div.line { b { (data.about(pid).name) }
+                                @if error.is_some() { span.st.failure { "Not installed" } }
+                                @else if on { span.st.started { "Installing" } }
+                                @else { span.st { "Waiting for the display" } }
+                            }
+                            @if let Some(e) = error { p.error { (e) } }
+                        }
+                        div.actions {
+                            @if error.is_some() { form method="post" action=(act("install")) { button name="plugin" value=(pid) { "Try again" } } }
+                            form method="post" action=(act("uninstall")) { button name="plugin" value=(pid) { @if error.is_some() { "Dismiss" } @else { "Cancel" } } }
+                        }
+                    }
                 }
-                @if list.is_empty() { p.muted { "Every plugin of the library is on this display." } }
-                @else {
-                    ul.choice {
-                        @for (pid, p) in list {
-                            @let a = data.about(pid);
-                            li id={ "add-" (pid) } {
-                                div { b { (a.name) } " " span.muted { (a.version) } p.muted { (a.description) } }
-                                @if p.source.len() > limit { span.muted { "Too large for a display without an SD card" } }
-                                @else { form method="post" action={ "/d/" (id) "/install" } { button name="plugin" value=(pid) aria-label={ "Install " (a.name) } { "Install" } } }
+                @for p in list {
+                    @let pid = text(&p["id"]);
+                    @let managed = d.installed.contains_key(pid);
+                    @let library = data.plugins.get(pid);
+                    @let shown = s["active"] == pid;
+                    li id={ "p-" (pid) } {
+                        div {
+                            div.line {
+                                b { (text(&p["name"])) }
+                                span.muted { (text(&p["version"])) @if managed { @if !text(&p["version"]).is_empty() { ", " } "from the library" } }
+                                @if shown { span.st.success { "On screen" } }
+                                @if on && managed && !errors.contains_key(pid) && library.is_some_and(|l| p["hash"] != l.hash.as_str()) { span.st.started { "Updating" } }
+                            }
+                            p.muted { (text(&p["description"])) }
+                            @if !text(&p["error"]).is_empty() { p.error { (text(&p["error"])) } }
+                            @if let Some(e) = errors.get(pid) { p.error { "The library version was refused: " (e) } }
+                        }
+                        @if on {
+                            div.actions {
+                                @if p["settings"].as_array().is_some_and(|s| !s.is_empty()) { a.button href=(act(&format!("plugin/{pid}"))) { "Settings" } }
+                                form method="post" action=(act("run")) { button.show name="plugin" value=(pid) { @if shown { "Restart" } @else { "Show" } } }
+                                (menu("dots", icon("more"), Some(&format!("More for {}", text(&p["name"]))), html! {
+                                    @if managed { a.button href={ "/plugins/" (pid) } { "Open in the library" } }
+                                    @else {
+                                        @if library.is_some() { form method="post" action=(act("install")) { button name="plugin" value=(pid) title="Replaces this copy and keeps its settings" { "Use the library's version" } } }
+                                        form method="post" action=(act(&format!("plugin/{pid}/library"))) { button { "Copy to library" } }
+                                    }
+                                    (confirm("Delete", "Delete it and its settings from this display", &act(&format!("plugin/{pid}/delete"))))
+                                }))
                             }
                         }
                     }
                 }
             }
+        },
+    )
+}
+
+/// Also for an offline display, so what somebody is entering survives a short interruption.
+fn device_settings(d: &Device, on: bool, act: &dyn Fn(&str) -> String) -> Markup {
+    let (s, dev) = (&d.state, &d.state["device"]);
+    html! {
+        @if dev.is_object() {
+            (panel("settings", "Display settings", html! {}, html! {}, html! {
+                form method="post" action=(act("device")) {
+                    div.fields {
+                        @if let Some(auto) = dev["autostart"].as_str() {
+                            label { "Start with" select name="autostart" {
+                                option value="" { "What was on screen last" }
+                                @for p in s["plugins"].as_array().into_iter().flatten() {
+                                    option value=(text(&p["id"])) selected[p["id"] == auto] { (text(&p["name"])) }
+                                }
+                                // Perhaps on an SD card that is not in.
+                                @if !auto.is_empty() && d.plugin(auto).is_none() { option value=(auto) selected { (auto) " (missing)" } }
+                            } }
+                        }
+                        label { "Dim after minutes without a touch (0 = never)" input type="number" name="dim" min="0" max="1440" value=(dev["dim"]); }
+                        label { "Time zone (POSIX format)" input name="tz" value=(text(&dev["tz"])) maxlength="60"; }
+                        label.inline { input type="checkbox" name="flip" value="1" checked[dev["flip"] == true]; "Rotate by 180 degrees" }
+                        label.inline { input type="checkbox" name="invert" value="1" checked[dev["invert"] == true]; "Invert colours" }
+                    }
+                    div.save { button.primary disabled[!on] { "Save display settings" } }
+                }
+            }))
         }
+        (rotation(d, &act("rotation")))
+        (panel("remove", "Remove", html! { "The hub forgets this display. Its plugins and settings stay on it." }, confirm("Remove display", "Yes, remove it", &act("forget")), html! {}))
     }
+}
+
+/// Library plugins that the display does not have, and an upload that goes to both.
+fn add_plugins(data: &Data, id: &str, d: &Device, on: bool) -> Markup {
+    let limit = d.state["storage"]["limit"].as_u64().map_or(SMALL_PLUGIN, |n| n as usize);
+    let mut list: Vec<_> = data.plugins.iter().filter(|(p, _)| !d.installed.contains_key(*p) && d.plugin(p).is_none()).collect();
+    list.sort_by_key(|(p, _)| data.about(p).name.to_lowercase());
+    menu(
+        "add",
+        html! { (icon("add")) "Add plugins" },
+        None,
+        html! {
+            @if !on { p.muted { "This display is offline. It gets new plugins as soon as it is back." } }
+            @if list.is_empty() { p.muted { "Every plugin of the library is on this display." } }
+            @else {
+                ul.choice {
+                    @for (pid, p) in list {
+                        @let a = data.about(pid);
+                        li id={ "add-" (pid) } {
+                            div { b { (a.name) } " " span.muted { (a.version) } p.muted { (a.description) } }
+                            @if p.source.len() > limit { span.muted { "Too large for a display without an SD card" } }
+                            @else { form method="post" action={ "/d/" (id) "/install" } { button name="plugin" value=(pid) aria-label={ "Install " (a.name) } { "Install" } } }
+                        }
+                    }
+                }
+            }
+            form.upload method="post" enctype="multipart/form-data" action={ "/d/" (id) "/plugins" } data-drop=".lua" {
+                label { "Your own .lua files, or drop them on this page" input type="file" name="file" accept=".lua" multiple required; }
+                button { "Upload and install" }
+            }
+        },
+    )
 }
 
 fn device_firmware(app: &App, data: &Data, id: &str, d: &Device, on: bool) -> Markup {
@@ -623,35 +715,51 @@ fn device_firmware(app: &App, data: &Data, id: &str, d: &Device, on: bool) -> Ma
     others.sort_by_key(|(v, ..)| std::cmp::Reverse(version_key(v)));
     // Not a pre-release, unless the display has a newer version than all others.
     let best = others.iter().position(|(v, _, from)| !from.contains("pre-release") && !is_older(v, has)).unwrap_or(0);
-    html! {
-        section #firmware {
-            h2 { "Firmware" }
-            div.card {
-                p { "Installed: " b { (has) } @if let Some((_, f)) = update { " " span.st.started { (f.version) " available" } } }
-                @if let Some((r, p)) = mine { p #progress role="status" { "Update to " (r.version) ": " (progress(p)) } }
-                @if busy { progress aria-label="Updating" {} }
-                @else if running { p.muted { "Another display is being updated. This one can follow when that is finished." } }
-                @else if !on { p.muted { "It can be updated when it is online." } }
-                @else {
+    let status = html! {
+        @if let Some((r, p)) = mine { p #progress role="status" { "Update to " (r.version) ": " (progress(p)) } }
+        @if busy { progress aria-label="Updating" {} }
+        @else if running { p.muted { "Another display is being updated. This one can follow when that is finished." } }
+        @else if !on { p.muted { "It can be updated when it is online." } }
+    };
+    panel(
+        "firmware",
+        "Firmware",
+        html! { "Plugins and settings are kept. If an update does not work, the display goes back to " (has) " by itself." },
+        html! {},
+        html! {
+            ul.rows {
+                li #installed {
+                    div { b { "Installed" } (status) }
+                    div.line { @if let Some((_, f)) = update { span.st.started { (f.version) " available" } } b { (has) } }
+                }
+                @if !running && on {
                     @if !others.is_empty() {
-                        form.row method="post" action={ "/d/" (id) "/update" } {
-                            label { "Version" select name="version" { @for (i, (v, key, from)) in others.iter().enumerate() { option value=(key) selected[i == best] { (v) @if is_older(v, has) { " (older)" } (from) } } } }
-                            button.primary[update.is_some()] data-busy="Starting" { "Install" }
+                        li #choose {
+                            div { b { "Choose a version" } p.muted { "What the hub has, and what is on GitHub" } }
+                            form.with method="post" action={ "/d/" (id) "/update" } {
+                                select name="version" aria-label="Version" { @for (i, (v, key, from)) in others.iter().enumerate() { option value=(key) selected[i == best] { (v) @if is_older(v, has) { " (older)" } (from) } } }
+                                button.primary[update.is_some()] data-busy="Starting" { "Install" }
+                            }
                         }
                     }
-                    div.row {
-                        form method="post" action={ "/d/" (id) "/latest" } { button.primary[update.is_none()] data-busy="Downloading" { (icon("firmware")) "Install the newest release from GitHub" } }
-                        form method="post" action={ "/d/" (id) "/releases" } { button data-busy="Asking GitHub" { @if data.releases.checked == 0 { "Choose another version from GitHub" } @else { "Look for new versions" } } }
+                    li #newest {
+                        div { b { "Newest release" } p.muted { "Downloaded from GitHub" } }
+                        div.actions {
+                            form method="post" action={ "/d/" (id) "/releases" } { button data-busy="Asking GitHub" { @if data.releases.checked == 0 { "Choose another version" } @else { "Look for new versions" } } }
+                            form method="post" action={ "/d/" (id) "/latest" } { button.primary[update.is_none()] data-busy="Downloading" { "Install newest release" } }
+                        }
                     }
-                    form.row method="post" enctype="multipart/form-data" action={ "/d/" (id) "/firmware" } data-drop=".bin" {
-                        label { "Or a firmware.bin of your own, also by dropping it here" input type="file" name="file" accept=".bin" required; }
-                        button { "Upload and install" }
+                    li #own {
+                        div { b { "Your own file" } p.muted { "A firmware.bin, also by dropping it here" } }
+                        form.with method="post" enctype="multipart/form-data" action={ "/d/" (id) "/firmware" } data-drop=".bin" {
+                            input type="file" name="file" accept=".bin" required aria-label="firmware.bin";
+                            button { "Upload and install" }
+                        }
                     }
-                    p.muted { "Plugins and settings are kept. If an update does not work, the display goes back to " (has) " by itself." }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 fn progress(p: &Progress) -> Markup {
@@ -665,20 +773,22 @@ fn progress(p: &Progress) -> Markup {
 }
 
 fn rotation(d: &Device, action: &str) -> Markup {
-    let all: Vec<&Value> = d.state["plugins"].as_array().into_iter().flatten().collect();
+    let mut all: Vec<&Value> = d.state["plugins"].as_array().into_iter().flatten().collect();
+    all.sort_by_key(|p| text(&p["name"]).to_lowercase());
     let r = d.rotation.as_ref();
+    let note = html! { "Shows the chosen plugins in turn. It waits while something else is on screen. Choose none to turn it off." };
     html! { @if all.len() > 1 || r.is_some() {
-        section #rotation {
-            h2 { "Rotation" }
-            form.card method="post" action=(action) {
-                p.muted { "Shows the chosen plugins in turn. It waits while something else is on screen. Choose none to turn it off." }
-                @for p in all {
-                    label.inline { input type="checkbox" name="plugin" value=(text(&p["id"])) checked[r.is_some_and(|r| r.plugins.iter().any(|x| p["id"] == x.as_str()))]; (text(&p["name"])) }
+        (panel("rotation", "Rotation", note, html! {}, html! {
+            form method="post" action=(action) {
+                div.choices {
+                    @for p in all {
+                        label.inline { input type="checkbox" name="plugin" value=(text(&p["id"])) checked[r.is_some_and(|r| r.plugins.iter().any(|x| p["id"] == x.as_str()))]; span { (text(&p["name"])) } }
+                    }
                 }
-                label { "Minutes for each" input type="number" name="minutes" min="1" max="1440" value=(r.map_or(5, |r| r.minutes)) required; }
-                button.primary { "Save rotation" }
+                div.fields { label { "Minutes for each" input type="number" name="minutes" min="1" max="1440" value=(r.map_or(5, |r| r.minutes)) required; } }
+                div.save { button.primary { "Save rotation" } }
             }
-        }
+        }))
     } }
 }
 
@@ -701,7 +811,7 @@ fn chart(h: &History, name: &str, unit: &str, value: fn(&(u64, i64, i64)) -> i64
     }
     let last = h.back().map_or(0, value);
     html! {
-        figure.card.chart {
+        figure.chart {
             figcaption { b { (name) } span.muted { "now " (last) " " (unit) ", lowest " (low) ", highest " (high) } }
             svg viewBox={ "0 0 " (W) " " (H) } role="img" aria-label={ (name) " over the last 24 hours, lowest " (low) ", highest " (high) " " (unit) } {
                 @for g in 0..=4 { path.grid d={ "M" (g as f64 * W / 4.0) " 0v" (H) } {} }
@@ -718,14 +828,12 @@ fn events<'a>(data: &Data, list: impl Iterator<Item = &'a Event>, named: bool) -
     html! {
         @if list.peek().is_none() { p.empty { "Nothing yet. Restarts, updates, errors and lost connections appear here." } }
         @else {
-            ul.lines.card.events {
+            ul.rows.events.named[named] {
                 @for e in list {
                     li {
-                        div {
-                            @if named { @if let Some(d) = data.devices.get(&e.device) { a href={ "/d/" (e.device) } { (d.name(&e.device)) } " " } @else { (e.device) " " } }
-                            span.error[e.bad] { (e.text) }
-                        }
                         span.muted { (ago(e.at)) }
+                        @if named { @if let Some(d) = data.devices.get(&e.device) { a href={ "/d/" (e.device) } { (d.name(&e.device)) } } @else { span { (e.device) } } }
+                        span.error[e.bad] { (e.text) }
                     }
                 }
             }
@@ -745,10 +853,19 @@ pub fn activity(app: &App, q: &Query) -> Html<String> {
         })
         .collect();
     let only = html! { label.inline { input type="checkbox" name="bad" value="1" checked[bad]; "Problems only" } };
+    let shown = if filtered(q) { usize::MAX } else { 200 };
+    let mut rest = list.iter().copied().take(shown).peekable();
     let body = html! {
-        div.head { h1 { "Activity" } (search(q, "/activity", "activity", "Display or event", true, only)) }
+        div.head {
+            div { h1 { "Activity" } p.muted { "Restarts, updates, errors and lost connections" } }
+            (search(q, "/activity", "activity", "Display or event", true, only))
+        }
         (found(q, list.len(), data.events.len(), "events"))
-        @if !list.is_empty() || !filtered(q) { (events(&data, list.into_iter().take(if filtered(q) { usize::MAX } else { 200 }), true)) }
+        @if list.is_empty() && !filtered(q) { (events(&data, std::iter::empty(), true)) }
+        @for (id, name, age) in [("hour", "Last hour", 3600), ("day", "Last 24 hours", 86400), ("older", "Older", u64::MAX)] {
+            @let part: Vec<&Event> = std::iter::from_fn(|| rest.next_if(|e| now().saturating_sub(e.at) < age)).collect();
+            @if !part.is_empty() { (panel(id, name, html! {}, html! {}, events(&data, part.into_iter(), true))) }
+        }
     };
     page(app, &data, "Activity", "/activity", (!q.contains_key("q")).then_some(30), q, body)
 }
@@ -789,10 +906,15 @@ pub fn schedules(app: &App, q: &Query) -> Html<String> {
         .map(|s| {
             let days = DAYS.iter().enumerate().filter(|(i, _)| s.days >> i & 1 == 1).map(|(_, d)| *d).collect::<Vec<_>>().join(", ");
             let on = s.devices.iter().filter_map(|id| data.devices.get(id).map(|d| d.name(id))).collect::<Vec<_>>().join(", ");
-            let time = format!("{:02}:{:02} {}", s.minute / 60, s.minute % 60, what(&s.action));
-            (s, time, format!("{}: {on}", if s.days == 127 { "Every day" } else { &days }))
+            (
+                s,
+                format!("{:02}:{:02}", s.minute / 60, s.minute % 60),
+                what(&s.action),
+                if s.days == 127 { "Every day".into() } else { days },
+                on,
+            )
         })
-        .filter(|(_, time, on)| matches(wanted(q), &[time, on]))
+        .filter(|(_, time, what, days, on)| matches(wanted(q), &[time, what, days, on]))
         .collect();
     list.sort_by_key(|(s, ..)| s.minute);
     page(
@@ -804,51 +926,65 @@ pub fn schedules(app: &App, q: &Query) -> Html<String> {
         q,
         html! {
             div.head {
-                h1 { "Schedules" }
+                div { h1 { "Schedules" } p.muted { "In the time zone set on each display. One that is offline catches up if it returns within ten minutes." } }
                 @if !data.schedules.is_empty() { (search(q, "/schedules", "schedules", "Time, action, day, display", false, html! {})) }
             }
-            p { "Times are in the time zone set on each display. One that is offline catches up if it returns within ten minutes." }
-            (found(q, list.len(), data.schedules.len(), "schedules"))
-            @if data.schedules.is_empty() { p.empty { "No schedules yet. For example: dim every display at 22:00, or show a dashboard in the morning." } }
-            @else if !list.is_empty() {
-                ul.lines.card {
-                    @for (s, time, on) in list {
-                        li id={ "s-" (s.id) } {
-                            div {
-                                b { (time) }
-                                p.muted { (on) }
+            div.split.right {
+                div {
+                    (found(q, list.len(), data.schedules.len(), "schedules"))
+                    @if data.schedules.is_empty() { p.empty { "No schedules yet. For example: dim every display at 22:00, or show a dashboard in the morning." } }
+                    @else if !list.is_empty() {
+                        section.panel { ul.rows.plan {
+                            @for (s, time, what, days, on) in list {
+                                li id={ "s-" (s.id) } {
+                                    b.time { (time) }
+                                    div { b { (what) } p.muted { (on) } }
+                                    span.days title=(days) {
+                                        span.sr { (days) }
+                                        @for (i, d) in DAYS.iter().enumerate() { i.on[s.days >> i & 1 == 1] aria-hidden="true" { (d[..1]) } }
+                                    }
+                                    div.actions {
+                                        form method="post" action={ "/schedules/" (s.id) "/run" } { button { "Run now" } }
+                                        (menu("dots", icon("more"), Some(&format!("More for {time}")), confirm("Delete", "Delete this schedule", &format!("/schedules/{}/delete", s.id))))
+                                    }
+                                }
                             }
-                            div.actions {
-                                form method="post" action={ "/schedules/" (s.id) "/run" } { button { "Run now" } }
-                                (confirm("Delete", "Delete this schedule", &format!("/schedules/{}/delete", s.id)))
+                        } }
+                    }
+                }
+                (panel("new", "Add a schedule", html! {}, html! {}, html! {
+                    @if data.devices.is_empty() { p.empty { "No displays yet." } }
+                    @else {
+                        form method="post" {
+                            div.body {
+                                label { "Time" input type="time" name="time" required; }
+                                fieldset { legend { "Days" } div.week { @for (i, d) in DAYS.iter().enumerate() { label { input type="checkbox" name="day" value=(i) checked; span { (d) } } } } }
+                                (actions(&plugins, html! {}))
+                                fieldset { legend { "Displays" } (choose(&data, app, |_, _| true, |_, _| html! {})) }
                             }
+                            div.save { button.primary { "Add schedule" } }
                         }
                     }
-                }
-            }
-            section #new {
-                h2 { "Add a schedule" }
-                @if data.devices.is_empty() { p.empty { "No displays yet." } }
-                @else {
-                    form.card method="post" {
-                        label { "Time" input type="time" name="time" required; }
-                        fieldset { legend { "Days" } div.actions { @for (i, d) in DAYS.iter().enumerate() { label.inline { input type="checkbox" name="day" value=(i) checked; (d) } } } }
-                        (actions(&plugins, html! {}))
-                        fieldset { legend { "Displays" } (choose(&data, app, |_, _| true, |_, _| html! {})) }
-                        button.primary { "Add schedule" }
-                    }
-                }
+                }))
             }
         },
     )
 }
 
 fn confirm(what: &str, yes: &str, action: &str) -> Markup {
-    html! { details { summary.button.danger { (what) } form method="post" action=(action) { button.danger { (yes) } } } }
+    html! { details.confirm { summary.button.danger { span { (what) } span { "Cancel" } } form method="post" action=(action) { button.danger { (yes) } } } }
 }
 
 fn missing(app: &App, data: &Data, what: &str) -> Html<String> {
-    page(app, data, "Not found", "", None, &Query::new(), html! { h1 { "Not found" } p { "There is no such " (what) "." } })
+    page(
+        app,
+        data,
+        "Not found",
+        "",
+        None,
+        &Query::new(),
+        html! { div.head { h1 { "Not found" } } p.empty { "There is no such " (what) "." } },
+    )
 }
 
 pub fn live(app: &App, id: &str) -> Html<String> {
@@ -896,18 +1032,26 @@ pub fn plugin_settings(app: &App, id: &str, plugin: &str, q: &Query) -> Html<Str
         app,
         &data,
         text(&p["name"]),
-        "/plugins",
+        &format!("/d/{id}"),
         None,
         q,
         html! {
-            h1 { (text(&p["name"])) " on " a href={ "/d/" (id) } { (d.name(id)) } }
+            (crumb(&format!("/d/{id}"), d.name(id)))
+            div.head { div { h1 { (text(&p["name"])) } p.muted { (text(&p["description"])) } } }
             @if shared { p.note { "This plugin has shared settings in the " a href={ "/plugins/" (plugin) } { "library" } ". Saving those again replaces what you enter here." } }
-            form.card method="post" {
-                (fields(&p["settings"], &|k| p["values"][k].clone(), &|k| p["secrets"].as_array().is_some_and(|s| s.iter().any(|s| s == k))))
-                button.primary { "Save settings" }
-            }
+            (panel("settings", "Settings", html! { "Only on this display" }, html! {}, html! {
+                form method="post" {
+                    div.fields { (fields(&p["settings"], &|k| p["values"][k].clone(), &|k| p["secrets"].as_array().is_some_and(|s| s.iter().any(|s| s == k)))) }
+                    div.save { button.primary { "Save settings" } }
+                }
+            }))
         },
     )
+}
+
+/// The way back to the page above this one.
+fn crumb(to: &str, name: &str) -> Markup {
+    html! { a.crumb href=(to) { (icon("back")) (name) } }
 }
 
 // ---- library
@@ -925,7 +1069,21 @@ const TEMPLATE: &str = r#"return {
 
 pub fn library(app: &App, q: &Query) -> Html<String> {
     let data = app.data.lock().unwrap();
-    let list: Vec<&String> = data
+    if q.contains_key("new") {
+        let body = html! {
+            (crumb("/plugins", "Plugins"))
+            div.head { h1 { "New plugin" } }
+            (panel("new", "Source", html! { "It goes into the library. Then choose its displays." }, html! {}, html! {
+                form method="post" action="/plugins/save" {
+                    div.fields { label { "ID" input name="id" pattern="[a-z0-9_\\-]{1,24}" required placeholder="my-plugin" title="a-z, 0-9, - and _, up to 24 characters"; } }
+                    (editor(TEMPLATE, 24))
+                    div.save { button.primary { "Add plugin" } }
+                }
+            }))
+        };
+        return page(app, &data, "New plugin", "/plugins", None, q, body);
+    }
+    let mut list: Vec<(&String, usize)> = data
         .plugins
         .keys()
         .filter(|id| {
@@ -933,7 +1091,11 @@ pub fn library(app: &App, q: &Query) -> Html<String> {
             texts.extend(data.devices.iter().filter(|(_, d)| d.installed.contains_key(*id)).map(|(dev, d)| d.name(dev)));
             matches(wanted(q), &texts)
         })
+        .map(|id| (id, data.devices.values().filter(|d| d.installed.contains_key(id)).count()))
         .collect();
+    list.sort_by_key(|(id, _)| data.about(id).name.to_lowercase());
+    let all = list.len();
+    let (used, free): (Vec<_>, Vec<_>) = list.into_iter().partition(|(_, n)| *n > 0);
     page(
         app,
         &data,
@@ -943,42 +1105,35 @@ pub fn library(app: &App, q: &Query) -> Html<String> {
         q,
         html! {
             div.head {
-                h1 { "Plugins" }
-                @if !data.plugins.is_empty() { (search(q, "/plugins", "plugins", "Name, description, display", false, html! {})) }
-            }
-            p { "Displays keep the plugins you assign to them up to date by themselves." }
-            @if data.plugins.is_empty() { p.empty { "The library is empty. Upload .lua files, or copy a plugin from a display." } }
-            (found(q, list.len(), data.plugins.len(), "plugins"))
-            @if !list.is_empty() {
-                ul.lines.card {
-                    @for id in list {
-                        @let a = data.about(id);
-                        @let count = data.devices.values().filter(|d| d.installed.contains_key(id)).count();
-                        li id={ "p-" (id) } {
-                            div {
-                                a href={ "/plugins/" (id) } { b { (a.name) } } " " span.muted { (a.version) }
-                                p.muted { (a.description) }
-                            }
-                            span { (count) " of " (data.devices.len()) " displays" }
+                div { h1 { "Plugins" } p.muted { "Displays keep the plugins you assign to them up to date by themselves." } }
+                div.actions {
+                    @if !data.plugins.is_empty() { (search(q, "/plugins", "plugins", "Name, description, display", false, html! {})) }
+                    (menu("wide", html! { (icon("firmware")) "Upload" }, None, html! {
+                        form.upload method="post" enctype="multipart/form-data" data-drop=".lua" {
+                            label { ".lua files, also by dropping them on this page" input type="file" name="file" accept=".lua" multiple required; }
+                            p.muted { "The file name is the plugin's ID. The same name replaces the older version." }
+                            button.primary { "Upload plugins" }
                         }
-                    }
+                    }))
+                    a.button.primary href="/plugins?new" { (icon("add")) "New plugin" }
                 }
             }
-            div.detail.even {
-                section {
-                    h2 { "Upload" }
-                    form.card method="post" enctype="multipart/form-data" data-drop=".lua" {
-                        label { ".lua files, also by dropping them on this page" input type="file" name="file" accept=".lua" multiple required; }
-                        p.muted { "The file name is the plugin's ID. The same name replaces the older version." }
-                        button.primary { "Upload plugins" }
-                    }
-                }
-                section {
-                    h2 { "Write a new one" }
-                    form.card method="post" action="/plugins/save" {
-                        label { "ID" input name="id" pattern="[a-z0-9_\\-]{1,24}" required title="a-z, 0-9, - and _, up to 24 characters"; }
-                        (editor(TEMPLATE, 14))
-                        button.primary { "Add plugin" }
+            @if data.plugins.is_empty() { p.empty { "The library is empty. Upload .lua files, or copy a plugin from a display." } }
+            (found(q, all, data.plugins.len(), "plugins"))
+            @for (id, name, part) in [("used", "On your displays", used), ("free", "Not in use", free)] {
+                @if !part.is_empty() {
+                    section id=(id) {
+                        h2 { (name) " " span.count { (part.len()) } }
+                        ul.tiles {
+                            @for (id, count) in part {
+                                @let a = data.about(id);
+                                li id={ "p-" (id) } {
+                                    div.line { a.title href={ "/plugins/" (id) } { (a.name) } span.muted { (a.version) } }
+                                    p.muted { (a.description) }
+                                    @if count > 0 { span.facts { "On " (count) " of " (data.devices.len()) " displays" } }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -988,8 +1143,10 @@ pub fn library(app: &App, q: &Query) -> Html<String> {
 
 fn choose(data: &Data, app: &App, checked: impl Fn(&str, &Device) -> bool, extra: impl Fn(&str, &Device) -> Markup) -> Markup {
     html! {
-        @for (id, d) in by_name(data) {
-            label.inline { input type="checkbox" name="device" value=(id) checked[checked(id, d)]; span { (d.name(id)) " " span.muted { @if app.live(id).is_none() { "offline " } (extra(id, d)) } } }
+        div.choices {
+            @for (id, d) in by_name(data) {
+                label.inline { input type="checkbox" name="device" value=(id) checked[checked(id, d)]; span { (d.name(id)) " " span.muted { @let more = extra(id, d); @if app.live(id).is_none() { "offline" @if !empty(&more) { ", " } } (more) } } }
+            }
         }
     }
 }
@@ -998,6 +1155,7 @@ pub fn plugin(app: &App, id: &str, q: &Query) -> Html<String> {
     let data = app.data.lock().unwrap();
     let Some(p) = data.plugins.get(id) else { return missing(app, &data, "plugin") };
     let (info, a) = (data.describe(id), data.about(id));
+    let here = tab(q, &["setup", "code"]);
     let act = |path: &str| format!("/plugins/{id}/{path}");
     page(
         app,
@@ -1007,53 +1165,53 @@ pub fn plugin(app: &App, id: &str, q: &Query) -> Html<String> {
         None,
         q,
         html! {
-            h1 { (a.name) }
-            @if !a.version.is_empty() { p.muted { (a.version) ". " (a.description) } }
-            div.detail.workshop {
-                section #source {
-                    h2 { "Source" }
-                    @if data.bundled.contains(id) { p.muted { "Comes with the hub, which restores it at every start and keeps your version as a .moved file. To go on using changes, save them as a new plugin with another ID." } }
-                    form method="post" action="/plugins/save" {
-                        input type="hidden" name="id" value=(id);
-                        (editor(&p.source, 34))
-                        button.primary { "Save and update displays" }
-                    }
-                }
+            (crumb("/plugins", "Plugins"))
+            div.head { div { div.line { h1 { (a.name) } span.muted { (a.version) } } p.muted { (a.description) } } }
+            div.split {
+                (trial(app, &data, id, here, q))
                 div {
-                    (trial(app, &data, id, q))
-                    section {
-                        h2 { "Displays with this plugin" }
-                        @if data.devices.is_empty() { p.empty { "No displays yet." } }
-                        @else {
-                            form.card method="post" action=(act("devices")) {
-                                (choose(&data, app, |_, d| d.installed.contains_key(id), |dev, d| html! {
-                                    @if let Some(e) = plugin_errors(app, dev).get(id) { span.error { (e) } }
-                                    @else if d.installed.contains_key(id) { @if d.plugin(id).is_some_and(|x| x["hash"] == p.hash.as_str()) { "up to date" } @else { "update pending" } }
-                                    @else if d.plugin(id).is_some() { "has its own copy, which would be replaced" }
-                                }))
-                                button.primary { "Save displays" }
+                    (tabs(&format!("/plugins/{id}"), here, &[("setup", "Setup", html! {}), ("code", "Code", html! {})]))
+                    @if here == "code" {
+                        (panel("source", "Source", html! {
+                            @if data.bundled.contains(id) { "Comes with the hub, which restores it at every start and keeps your version as a .moved file. To go on using changes, save them as a new plugin with another ID." }
+                        }, html! {}, html! {
+                            form method="post" action="/plugins/save" {
+                                input type="hidden" name="id" value=(id);
+                                (editor(&p.source, 34))
+                                div.save { button.primary { "Save and update displays" } }
                             }
-                            form method="post" action=(act("show")) { button { "Show on every display that has it" } }
-                        }
-                    }
-                    section {
-                        h2 { "Shared settings" }
-                        @match info {
-                            None => p { "Available once a display has installed this version." },
-                            Some(i) if i["settings"].as_array().is_none_or(|s| s.is_empty()) => p { "This plugin has no settings." },
-                            Some(i) => {
-                                p { @if p.settings.is_empty() { "Off: each display has its own settings. Save this form to use the same ones everywhere." } @else { "On: every display with this plugin gets these." } }
-                                form.card method="post" action=(act("settings")) {
-                                    (fields(&i["settings"], &|k| p.settings.get(k).cloned().unwrap_or_else(|| i["settings"].as_array().into_iter().flatten().find(|s| s["key"] == k).map(|s| s["default"].clone()).unwrap_or_default()), &|k| p.settings.contains_key(k)))
-                                    button.primary { "Save for all displays" }
+                        }))
+                    } @else {
+                        (panel("devices", "Displays", html! { "Chosen displays get this plugin and every change to it." }, html! {
+                            form method="post" action=(act("show")) { button { "Show on all that have it" } }
+                        }, html! {
+                            @if data.devices.is_empty() { p.empty { "No displays yet." } }
+                            @else {
+                                form method="post" action=(act("devices")) {
+                                    (choose(&data, app, |_, d| d.installed.contains_key(id), |dev, d| html! {
+                                        @if let Some(e) = plugin_errors(app, dev).get(id) { span.error { (e) } }
+                                        @else if d.installed.contains_key(id) { @if d.plugin(id).is_some_and(|x| x["hash"] == p.hash.as_str()) { "up to date" } @else { "update pending" } }
+                                        @else if d.plugin(id).is_some() { "has its own copy, which would be replaced" }
+                                    }))
+                                    div.save { button.primary { "Save displays" } }
                                 }
-                                @if !p.settings.is_empty() { form method="post" action=(act("unshare")) { button { "Stop sharing settings" } } }
                             }
+                        }))
+                        @match info {
+                            None => (panel("shared", "Shared settings", html! { "Available once a display has installed this version." }, html! {}, html! {})),
+                            Some(i) if i["settings"].as_array().is_none_or(|s| s.is_empty()) => (panel("shared", "Shared settings", html! { "This plugin has no settings." }, html! {}, html! {})),
+                            Some(i) => (panel("shared", "Shared settings", html! {
+                                @if p.settings.is_empty() { "Off: each display has its own settings. Save this form to use the same ones everywhere." } @else { "On: every display with this plugin gets these." }
+                            }, html! {
+                                @if !p.settings.is_empty() { form method="post" action=(act("unshare")) { button { "Stop sharing" } } }
+                            }, html! {
+                                form method="post" action=(act("settings")) {
+                                    div.fields { (fields(&i["settings"], &|k| p.settings.get(k).cloned().unwrap_or_else(|| i["settings"].as_array().into_iter().flatten().find(|s| s["key"] == k).map(|s| s["default"].clone()).unwrap_or_default()), &|k| p.settings.contains_key(k))) }
+                                    div.save { button.primary { "Save for all displays" } }
+                                }
+                            })),
                         }
-                    }
-                    section {
-                        h2 { "Delete" }
-                        (confirm("Delete plugin", "Yes, from the library and every display it was assigned to", &act("delete")))
+                        (panel("delete", "Delete", html! { "From the library and every display it was assigned to." }, confirm("Delete plugin", "Yes, delete it everywhere", &act("delete")), html! {}))
                     }
                 }
             }
@@ -1070,20 +1228,26 @@ fn editor(source: &str, rows: u32) -> Markup {
 }
 
 /// The screen of one display with this plugin, next to its source.
-fn trial(app: &App, data: &Data, id: &str, q: &Query) -> Markup {
+fn trial(app: &App, data: &Data, id: &str, tab: &str, q: &Query) -> Markup {
     let list: Vec<_> = by_name(data).into_iter().filter(|(dev, d)| app.live(dev).is_some() && d.plugin(id).is_some()).collect();
     let on = q.get("on");
     let one = list.iter().find(|(dev, _)| Some(*dev) == on).or_else(|| list.iter().find(|(_, d)| d.state["active"] == id)).or(list.first());
     html! { @if let Some((dev, d)) = one {
-        section #trial {
-            h2 { "On " a href={ "/d/" (dev) } { (d.name(dev)) } }
-            (board(dev, d))
-            @if let Some(e) = d.plugin(id).map(|p| text(&p["error"])).filter(|e| !e.is_empty()) { p.error role="status" { (e) } }
-            @if let Some(e) = plugin_errors(app, dev).get(id) { p.error role="status" { "The display refused it: " (e) } }
-            div.actions {
-                @if d.state["active"] == id { span.st.success { "On screen" } }
-                @else { form method="post" action={ "/plugins/" (id) "/show" } { button name="device" value=(dev) { "Show it here" } } }
-                @for (other, d) in list.iter().filter(|(o, _)| o != dev) { a.button href={ "/plugins/" (id) "?on=" (other) } { (d.name(other)) } }
+        div.side #trial {
+            section.panel.stage {
+                div.line { a.title href={ "/d/" (dev) } { (d.name(dev)) } @if d.state["active"] == id { span.st.success { "On screen" } } }
+                (board(dev, d))
+                @if let Some(e) = d.plugin(id).map(|p| text(&p["error"])).filter(|e| !e.is_empty()) { p.error role="status" { (e) } }
+                @if let Some(e) = plugin_errors(app, dev).get(id) { p.error role="status" { "The display refused it: " (e) } }
+                @if d.state["active"] != id { form.whole method="post" action={ "/plugins/" (id) "/show" } { button name="device" value=(dev) { "Show it here" } } }
+            }
+            @if list.len() > 1 {
+                section.panel #others {
+                    header { h2 { "Watch it on" } }
+                    ul.rows { @for (other, d) in &list {
+                        li id={ "on-" (other) } { a.title href={ "/plugins/" (id) "?tab=" (tab) "&on=" (other) } aria-current=[(other == dev).then_some("true")] { (d.name(other)) } @if d.state["active"] == id { span.st.success { "On screen" } } }
+                    } }
+                }
             }
         }
     } }
@@ -1093,32 +1257,35 @@ fn trial(app: &App, data: &Data, id: &str, q: &Query) -> Markup {
 
 fn releases(data: &Data) -> Markup {
     let r = &data.releases;
-    html! {
-        section #releases {
-            h2 { "Versions on GitHub" }
-            div.card {
-                div.row {
-                    form method="post" action="/firmware/latest" { button.primary data-busy="Downloading" { (icon("firmware")) "Get the newest release" } }
-                    form method="post" action="/firmware/releases" { button data-busy="Asking GitHub" { @if r.checked == 0 { "Show all versions" } @else { "Look for new versions" } } }
-                }
-                @if r.checked != 0 {
-                    ul.choice {
-                        @for r in &r.list {
-                            li id={ "r-" (r.tag) } {
-                                div {
-                                    b { (r.version) } @if r.early { " " span.st { "Pre-release" } }
-                                    p.muted { (r.date) ", " (r.size / 1024) " KB, " a href=(r.page) target="_blank" rel="noreferrer" aria-label={ "What is new in " (r.version) } { "What is new" } }
-                                }
-                                @if let Some(sha) = data.kept(r) { a href={ "#f-" (sha) } { "On the hub" } }
+    let more = html! {
+        form method="post" action="/firmware/releases" { button data-busy="Asking GitHub" { @if r.checked == 0 { "Show all versions" } @else { "Look for new versions" } } }
+        form method="post" action="/firmware/latest" { button.primary data-busy="Downloading" { "Get newest" } }
+    };
+    let note = html! { @if r.checked == 0 { "The hub contacts GitHub only when you press a button." } @else { @if r.list.is_empty() { "None yet. " } "Last asked " (ago(r.checked)) "." } };
+    panel(
+        "releases",
+        "On GitHub",
+        note,
+        more,
+        html! {
+            @if !r.list.is_empty() {
+                ul.rows {
+                    @for r in &r.list {
+                        li id={ "r-" (r.tag) } {
+                            div {
+                                div.line { b { (r.version) } @if r.early { span.st { "Pre-release" } } }
+                                p.muted { (r.date) ", " (r.size / 1024) " KB, " a href=(r.page) target="_blank" rel="noreferrer" aria-label={ "What is new in " (r.version) } { "What is new" } }
+                            }
+                            div.actions {
+                                @if let Some(sha) = data.kept(r) { a.st.success href={ "#f-" (sha) } { "On the hub" } }
                                 @else { form method="post" action="/firmware/release" { button name="tag" value=(r.tag) data-busy="Downloading" aria-label={ "Download " (r.version) } { "Download" } } }
                             }
                         }
                     }
-                    p.muted { @if r.list.is_empty() { "None yet. " } "Last asked " (ago(r.checked)) "." }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 pub fn firmware(app: &App, q: &Query) -> Html<String> {
@@ -1135,41 +1302,37 @@ pub fn firmware(app: &App, q: &Query) -> Html<String> {
         running.then_some(4),
         q,
         html! {
-            h1 { "Firmware" }
-            p { "The first display is updated alone, the others then four at a time. If one fails, no further display is started, and the failed one returns to its old version by itself." }
+            div.head {
+                div { h1 { "Firmware" } p.muted { "The first display is updated alone, the others then four at a time. If one fails, no further display is started, and the failed one returns to its old version by itself." } }
+                (menu("wide", html! { (icon("firmware")) "Upload" }, None, html! {
+                    form.upload #upload method="post" enctype="multipart/form-data" data-drop=".bin" {
+                        label { "A firmware.bin, also by dropping it on this page" input type="file" name="file" accept=".bin" required; }
+                        button.primary { "Upload firmware" }
+                    }
+                }))
+            }
             @if let Some(r) = rollout.as_ref() {
-                section #rollout {
-                    h2 { "Update to " (r.version) @if r.running { ", running" } @else { ", finished" } }
-                    ul.lines.card {
-                        @for (id, p) in &r.items {
-                            li {
-                                span { (data.devices.get(id).map_or(id.as_str(), |d| d.name(id))) }
-                                (progress(p))
+                (panel("rollout", &format!("Update to {}", r.version), html! {}, html! { @if r.running { span.st.started { "Running" } } @else { span.st { "Finished" } } }, html! {
+                    ul.rows { @for (id, p) in &r.items { li { b { (data.devices.get(id).map_or(id.as_str(), |d| d.name(id))) } (progress(p)) } } }
+                }))
+            }
+            div.even {
+                (releases(&data))
+                div {
+                    @if list.is_empty() { (panel("kept", "On the hub", html! {}, html! {}, html! { p.empty { "No version yet. Get one from GitHub, or upload a file, to install it on several displays." } })) }
+                    @for (sha, f) in list {
+                        (panel(&format!("f-{sha}"), &format!("Version {}", f.version), html! { "On the hub, " (f.size / 1024) " KB, added " (ago(f.added)) }, html! {
+                            @if !running { (menu("dots", icon("more"), Some(&format!("More for {}", f.version)), confirm("Delete file", "Yes, delete it from the hub", &format!("/firmware/{sha}/delete")))) }
+                        }, html! {
+                            @if data.devices.is_empty() { p.empty { "No displays yet." } }
+                            @else if !running {
+                                form method="post" action={ "/firmware/" (sha) "/install" } {
+                                    (choose(&data, app, |id, d| app.live(id).is_some() && text(&d.state["version"]) != f.version, |_, d| html! { "has " (text(&d.state["version"])) }))
+                                    div.save { button.primary { "Install " (f.version) } }
+                                }
                             }
-                        }
+                        }))
                     }
-                }
-            }
-            (releases(&data))
-            @for (sha, f) in list {
-                section id={ "f-" (sha) } {
-                    h2 { "Version " (f.version) }
-                    p.muted { (f.size / 1024) " KB, added " (ago(f.added)) }
-                    @if data.devices.is_empty() { p { "No displays yet." } }
-                    @else if !running {
-                        form.card method="post" action={ "/firmware/" (sha) "/install" } {
-                            (choose(&data, app, |id, d| app.live(id).is_some() && text(&d.state["version"]) != f.version, |_, d| html! { "has " (text(&d.state["version"])) }))
-                            button.primary { "Install " (f.version) }
-                        }
-                    }
-                    @if !running { (confirm("Delete file", "Yes, delete it from the hub", &format!("/firmware/{sha}/delete"))) }
-                }
-            }
-            section #upload {
-                h2 { "Add your own" }
-                form.card method="post" enctype="multipart/form-data" data-drop=".bin" {
-                    label { "A firmware.bin, also by dropping it on this page" input type="file" name="file" accept=".bin" required; }
-                    button { "Upload firmware" }
                 }
             }
         },

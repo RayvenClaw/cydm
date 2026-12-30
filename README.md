@@ -33,7 +33,7 @@ The displays fetch their data themselves, so they go on working when the hub is 
 
 Every display has its own web GUI. See and tap its screen from the browser, add plugins, fill in their settings, edit their code and install updates.
 
-![Web GUI of a display: its live screen, log and plugins](wiki/images/web-gui.png)
+![Web GUI of a display: its live screen, details and plugins](wiki/images/web-gui.png)
 
 ### The hub: all displays
 
