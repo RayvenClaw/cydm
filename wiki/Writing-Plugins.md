@@ -28,6 +28,7 @@ return {
 | `ui.grid{cols,row_h}` | Pass `parent = grid` to other widgets |
 | `ui.clear()`, `ui.toast(text)`, `ui.width`, `ui.height` | |
 | `timer.every(ms, fn)`, `timer.after(ms, fn)` | `t:stop()` |
+| `timer.ms()` | Milliseconds since the start, to measure how long something takes; `nil` instead of a function in firmware up to 1.6 |
 | `http.get(url, opts, fn)`, `http.post(url, opts, fn)` | `opts = {headers, body, ca}`; `ca` = PEM certificate to trust instead of the public ones, host name not checked; `fn(status, body)`, status 0 = failed; 24 KB and 30 s at most |
 | `ping(host, fn)` | `fn(ms)`, `nil` = lost |
 | `tcp.connect(host, port, {on_open, on_line, on_close})` | One connection per plugin; `on_line(text)` up to 8 KB, `on_close(why)`; `tcp.send(s)`, `tcp.close()` |

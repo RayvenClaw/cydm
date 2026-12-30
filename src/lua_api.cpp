@@ -443,6 +443,12 @@ static int timerStop(lua_State* L) {
   return 0;
 }
 
+// os.clock is a float, which cannot tell milliseconds apart after a day.
+static int timerMs(lua_State* L) {
+  lua_pushinteger(L, (lua_Integer)millis());
+  return 1;
+}
+
 static void deleteTimers() {
   for (lv_timer_t* t : timers) lv_timer_delete(t);
   timers.clear();
@@ -844,7 +850,7 @@ static int openUi(lua_State* L) {
 
 static int openTimer(lua_State* L) {
   static const luaL_Reg timer[] = {{"stop", timerStop}, {nullptr, nullptr}};
-  static const luaL_Reg lib[] = {{"every", timerNew<false>}, {"after", timerNew<true>}, {nullptr, nullptr}};
+  static const luaL_Reg lib[] = {{"every", timerNew<false>}, {"after", timerNew<true>}, {"ms", timerMs}, {nullptr, nullptr}};
   metatable(L, "timer", timer);
   luaL_newlib(L, lib);
   return 1;
