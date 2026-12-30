@@ -67,7 +67,7 @@ end
 
 local function test_unconfigured_plugins_explain_themselves()
   for _, id in ipairs { "weather", "air", "pihole", "services", "github", "wake-run", "gitea", "glances", "proxmox-ve",
-    "proxmox-bs", "tdarr", "sonarr", "radarr", "unraid" } do
+    "proxmox-bs", "tdarr", "sonarr", "radarr", "predatarr", "unraid" } do
     load_plugin(id)
     assert(#requests == 0, id)
     assert(widgets[#widgets].text:find("Enter"), id)
@@ -402,6 +402,56 @@ local function test_sonarr_and_radarr()
   now = nil
 end
 
+local function test_predatarr()
+  local ca = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----"
+  local function point(ok, below, missing) return string.format('{"ok":%d,"violation":%d,"missing":%d}', ok, below, missing) end
+  local function compliance(points)
+    return '{"days":["2026-12-28"],"total":{"id":null,"name":"All","points":[null,' .. points .. ']},"instances":[{"id":1,"name":"Movies","points":['
+      .. point(1, 99, 0) .. ']}],"targets":[],"marks":[]}'
+  end
+  local function instance(name, used) return { name = name, hunt = { units_last_day = used, daily_cap = 200 } } end
+  local stats = { { instance_id = 1, statuses = { ok = 900, violation = 80, missing = 20, ignored = 5000 } },
+    { instance_id = 2, statuses = { ok = 99, violation = 1 } }, { instance_id = 3, statuses = { unknown = 4 } } }
+  load_plugin("predatarr", { url = "https://p:9797/", key = "pdt_1", ca = ca })
+  local r = answer(200, stats)
+  assert(r.url == "https://p:9797/api/v1/stats" and r.opts.headers["X-Api-Key"] == "pdt_1" and r.opts.ca == ca)
+  assert(answer(200, { proposed = 3, no_progress = 0 }).url == "https://p:9797/api/v1/queue/pending")
+  assert(answer(200, compliance(point(0, 0, 0) .. "," .. point(85, 15, 0) .. "," .. point(999, 81, 20))).url:find("compliance?days=30", 1, true))
+  answer(200, { { severity = "error", kind = "indexer_disabled", subject = "100%s", page = "indexers" }, { severity = "warning", kind = "brand_new", page = "x" } })
+  assert(answer(200, instance("Movies", 12)).url == "https://p:9797/api/v1/instances/1")
+  answer(200, instance("Series", 0))
+  answer(200, instance("New", 0))
+  assert(find("title", "On target").value == "91 %" and find("title", "To fix").value == "101")
+  local approve = find("title", "To approve")
+  assert(approve.value == "3" and approve.active)
+  local c = find("kind", "chart")
+  assert(c.min == 800 and c.max == 1000 and #c.pushed == 30 and c.pushed[28] == false and c.pushed[29] == 850)
+  find("text", "On target, last 30 days: 85.0 % to 90.8 %")
+  assert(find("title", "Error").value == "100%s refused the login" and find("title", "Error").color == "bad")
+  assert(find("title", "Warning").value == "brand new")
+  assert(find("title", "Movies, 12 of 200 searches in 24 h").value == "90 %, 100 to fix")
+  assert(find("title", "Series, 0 of 200 searches in 24 h").value == "99 %, 1 to fix")
+  assert(find("title", "New, 0 of 200 searches in 24 h").value == "Nothing to judge yet")
+
+  assert(timers[#timers].ms == 60000)
+  timers[#timers].fn()
+  answer(200, stats)
+  answer(200, { proposed = 0, no_progress = 0 })
+  answer(200, compliance(point(75, 25, 0)))
+  answer(200, {})
+  answer(500, "")
+  answer(200, instance("Series", 0))
+  answer(200, instance("New", 0))
+  assert(not approve.active and c.hidden, "a chart cannot show a value below its range")
+  assert(widgets[#widgets].kind == "chart" and widgets[#widgets].min == 700)
+  assert(toasts[1] == "predatarr: HTTP 500" and timers[#timers].ms == 60000)
+
+  load_plugin("predatarr", { url = "https://p:9797", key = "wrong" })
+  assert(not requests[1].opts.ca)
+  answer(401, "")
+  assert(toasts[1]:find("API key rejected", 1, true) and #requests == 0 and timers[1].ms == 15000)
+end
+
 -- Lua's own integers are enough: they wrap at 32 bits here as on the display.
 local function sha(text)
   local k, h = {}, {}
@@ -470,7 +520,7 @@ for name, test in pairs { nerdminer = test_nerdminer, unconfigured = test_unconf
   clock = test_clock, pihole = test_pihole, services = test_services, github = test_github, wake_run = test_wake_run,
   ["2048"] = test_2048, tictactoe = test_tictactoe,
   gitea = test_gitea, glances = test_glances, proxmox_ve = test_proxmox_ve, proxmox_bs = test_proxmox_bs, tdarr = test_tdarr,
-  unraid = test_unraid, arr = test_sonarr_and_radarr } do
+  arr = test_sonarr_and_radarr, predatarr = test_predatarr, unraid = test_unraid } do
   test()
   print("ok  ", name)
 end

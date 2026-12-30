@@ -33,6 +33,7 @@ Ping and Home Assistant are preinstalled. Upload the others from [plugins/](http
 | `unraid.lua` | Unraid 7.2 or newer; its URL and an API key with the role `VIEWER` (Settings > Management Access > API Keys). With `http://` the key is sent unencrypted; for `https://` with a self-signed certificate also that certificate, without the private key in the same file |
 | `tdarr.lua` | URL, API key if authentication is on |
 | `sonarr.lua`, `radarr.lua` | URL, API key |
+| `predatarr.lua` | URL, API key (read-only is enough); `tls/ca.pem` from predatarr's data directory if it uses its own certificate |
 | `2048.lua`, `tictactoe.lua` | |
 | `nerdminer.lua` | A Bitcoin address; see [NerdMiner](#nerdminer) |
 
